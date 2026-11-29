@@ -6,15 +6,13 @@ import { REQUIRED_LANGUAGES, languageOf } from "./adsEngine.js";
 import { CLAIM_RULES, creativeFieldsFor, launchSpec, trackingOf, withUtmContent } from "./adsCreative.js";
 import {
   copyAdsetInto,
-  copyCampaign,
   createAd,
+  createCampaignLike,
   createCreative,
   createPixelAudience,
   fetchAdPicture,
   fetchAds,
-  fetchCampaignBudget,
   fetchStructure,
-  setDailyBudget,
   setStatus,
   updateEntity,
 } from "./meta.js";
@@ -113,7 +111,7 @@ const mmdd = () => {
 export const prepareComeback = async () => {
   const config = await getConfig();
   const cb = config.ads?.comeback ?? {};
-  if (cb.campaignId && !["failed", "stopped"].includes(cb.state)) return { skipped: `The come-back test is already ${cb.state}` };
+  if (cb.state && !["failed", "stopped"].includes(cb.state)) return { skipped: `The come-back test is already ${cb.state}` };
 
   const structure = await fetchStructure();
   const languageCampaigns = structure.campaigns.filter((c) => c.status === "ACTIVE" && REQUIRED_LANGUAGES.includes(languageOf(c.name)));
@@ -127,7 +125,8 @@ export const prepareComeback = async () => {
   const openers = await writeOpeners(best.map((b) => b.language)).catch(() => ({}));
   let campaignId = null;
   try {
-    const audienceId = await createPixelAudience({
+    // An audience made by an earlier try is reused.
+    const audienceId = cb.audienceId ?? await createPixelAudience({
       name: "SRK | Started registering, didn't pay (14 days)",
       pixelId: PIXEL(),
       include: { event: "Lead", days: COMEBACK.audienceDays },
@@ -137,11 +136,16 @@ export const prepareComeback = async () => {
         { event: "Lead", days: 1 },
       ],
     });
-    campaignId = await copyCampaign(base.id);
-    if (!campaignId) throw new Error("Meta didn't return the copied campaign");
-    await updateEntity(campaignId, { name: COMEBACK.name });
-    const campaignBudget = await fetchCampaignBudget(campaignId);
-    if (campaignBudget != null) await setDailyBudget(campaignId, COMEBACK.budget);
+    // Saved at once: if the build is cut off (time limit), the next try knows the audience and retries.
+    await OpsConfig.updateOne(
+      { _id: "ops" },
+      { $set: { "ads.comeback": { ...cb, audienceId, state: "failed", error: "Interrupted while building", at: new Date(), attempts: cb.attempts ?? 0 } } }
+    );
+    // Made fresh, not copied: Meta allows one copy call per 30 seconds, kept for the ad set below.
+    const made = await createCampaignLike(base.id, { name: COMEBACK.name, dailyBudget: COMEBACK.budget });
+    campaignId = made.id;
+    if (!campaignId) throw new Error("Meta didn't return the new campaign");
+    const campaignBudget = made.campaignBudget ? COMEBACK.budget : null;
     const adsetId = await copyAdsetInto(baseAdset.id, campaignId);
     if (!adsetId) throw new Error("Meta didn't return the copied ad set");
     await updateEntity(adsetId, {
@@ -217,7 +221,12 @@ export const prepareComeback = async () => {
   } catch (err) {
     // A half-built test is removed so nothing stray sits in the account.
     if (campaignId) await setStatus(campaignId, "DELETED").catch(() => {});
-    await OpsConfig.updateOne({ _id: "ops" }, { $set: { "ads.comeback": { state: "failed", error: String(err.message).slice(0, 400), at: new Date() } } });
+    // Kept for the next try (at most 3, 30+ minutes apart): the reason, and the audience if it was made.
+    const fresh = (await getConfig()).ads?.comeback ?? {};
+    await OpsConfig.updateOne(
+      { _id: "ops" },
+      { $set: { "ads.comeback": { state: "failed", error: String(err.message).slice(0, 400), at: new Date(), attempts: (fresh.attempts ?? 0) + 1, audienceId: fresh.audienceId ?? cb.audienceId ?? null } } }
+    );
     throw err;
   }
 };

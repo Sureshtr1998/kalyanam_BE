@@ -280,6 +280,28 @@ export const copyCampaign = async (campaignId) => {
   return r.copied_campaign_id ?? r.ad_object_ids?.[0]?.copied_id;
 };
 
+/**
+ * A new, paused campaign set up like another (same objective, special ad
+ * categories and bid strategy), made fresh rather than copied: Meta allows
+ * only one copy call every 30 seconds, and the ad set copy needs that one.
+ * @param {string} baseId the campaign to take the setup from
+ * @param {{ name: string, dailyBudget?: number | null }} p dailyBudget (₹) when the base uses a campaign budget
+ * @returns {Promise<{ id: string, campaignBudget: boolean }>}
+ */
+export const createCampaignLike = async (baseId, { name, dailyBudget = null }) => {
+  const base = await graphGet(baseId, { fields: "objective,special_ad_categories,bid_strategy,daily_budget,buying_type" });
+  const campaignBudget = !!base?.daily_budget;
+  const r = await graphPost(`${accountId()}/campaigns`, {
+    name,
+    objective: base.objective,
+    special_ad_categories: JSON.stringify(base.special_ad_categories ?? []),
+    status: "PAUSED",
+    ...(base.buying_type ? { buying_type: base.buying_type } : {}),
+    ...(campaignBudget && dailyBudget ? { daily_budget: Math.round(dailyBudget * 100), ...(base.bid_strategy ? { bid_strategy: base.bid_strategy } : {}) } : {}),
+  });
+  return { id: r.id, campaignBudget };
+};
+
 /** Copies an ad set (without its ads, paused) into another campaign. Returns the new ad set's id. */
 export const copyAdsetInto = async (adsetId, campaignId) => {
   const r = await graphPost(`${adsetId}/copies`, { deep_copy: "false", status_option: "PAUSED", campaign_id: campaignId });

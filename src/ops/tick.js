@@ -73,7 +73,12 @@ const JOBS = [
   {
     // Once (owner, 29 Nov 2026): builds the come-back test in Meta, paused, and asks the owner to approve it.
     name: "adsComeback",
-    ready: (c) => c.modes.ads !== "off" && metaConfigured() && !c.ads?.comeback,
+    // Retried (at most 3 times, 30+ minutes apart) when Meta refuses a step, e.g. its rate limits.
+    ready: (c) => {
+      const cb = c.ads?.comeback;
+      const retry = cb?.state === "failed" && (cb.attempts ?? 1) < 3 && Date.now() - new Date(cb.at ?? 0).getTime() > 30 * 60000;
+      return c.modes.ads !== "off" && metaConfigured() && (!cb || retry);
+    },
     due: () => true,
     run: () => prepareComeback(),
   },

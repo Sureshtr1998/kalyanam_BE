@@ -4,7 +4,7 @@ const meta = vi.hoisted(() => ({
   fetchStructure: vi.fn(),
   fetchAds: vi.fn(),
   createPixelAudience: vi.fn(async () => "aud_1"),
-  copyCampaign: vi.fn(async () => "cmp_cb"),
+  createCampaignLike: vi.fn(async () => ({ id: "cmp_cb", campaignBudget: true })),
   copyAdsetInto: vi.fn(async () => "set_cb"),
   updateEntity: vi.fn(async () => ({ success: true })),
   fetchCampaignBudget: vi.fn(async () => 1700),
@@ -72,10 +72,10 @@ describe("the come-back test", () => {
     expect(meta.createPixelAudience).toHaveBeenCalledWith(
       expect.objectContaining({ include: { event: "Lead", days: 14 }, exclude: [{ event: "CompleteRegistration", days: 180 }, { event: "Lead", days: 1 }] })
     );
-    // Its own campaign, renamed, ₹700/day; the language campaigns are only read.
-    expect(meta.updateEntity).toHaveBeenCalledWith("cmp_cb", { name: COMEBACK.name });
-    expect(meta.setDailyBudget).toHaveBeenCalledWith("cmp_cb", 700);
-    expect(meta.setDailyBudget).not.toHaveBeenCalledWith("c_kn", expect.anything());
+    // Its own campaign, made fresh (Meta allows one copy call per 30 seconds), ₹700/day; the language campaigns are only read.
+    expect(meta.createCampaignLike).toHaveBeenCalledWith("c_kn", { name: COMEBACK.name, dailyBudget: 700 });
+    expect(meta.copyAdsetInto).toHaveBeenCalledTimes(1);
+    expect(meta.setDailyBudget).not.toHaveBeenCalled();
     const targeting = JSON.parse(meta.updateEntity.mock.calls.find(([id]) => id === "set_cb")[1].targeting);
     expect(targeting).toMatchObject({ custom_audiences: [{ id: "aud_1" }], targeting_automation: { advantage_audience: 0 } });
     // Kannada's cheapest ad (KN-09), tagged as come-back, with the opening line; everything paused.
@@ -96,7 +96,11 @@ describe("the come-back test", () => {
     meta.createCreative.mockRejectedValueOnce(new Error("Meta said no"));
     await expect(prepareComeback()).rejects.toThrow(/Meta said no/);
     expect(meta.setStatus).toHaveBeenCalledWith("cmp_cb", "DELETED");
-    expect((await OpsConfig.findById("ops").lean()).ads.comeback).toMatchObject({ state: "failed" });
+    expect((await OpsConfig.findById("ops").lean()).ads.comeback).toMatchObject({ state: "failed", attempts: 1, audienceId: "aud_1" });
+    // The next try reuses the audience instead of making another.
+    meta.createPixelAudience.mockClear();
+    await prepareComeback();
+    expect(meta.createPixelAudience).not.toHaveBeenCalled();
   });
 
   it("starts on approval, stops itself when too expensive, and tells the owner", async () => {
