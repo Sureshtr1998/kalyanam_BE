@@ -90,10 +90,14 @@ Extract the mobile number and account email if the sender wrote them. Detect the
 const VENDOR_ALERT = /(violat|restrict|suspend|disabled|removed|rejected|disapproved|not approved|failed|declined|action required|fix (the )?issue|verify your|expir|overdue|unpaid|limit reached|blocked)/i;
 const VENDOR_DOMAINS = /(facebookmail\.com|meta\.com|whatsapp\.com|razorpay\.com|msg91\.com|vercel\.com|imagekit\.io|mongodb\.com|godaddy\.com|secureserver\.net|upstash\.com|github\.com|google\.com|anthropic\.com)$/i;
 
+/** Vendor mails about things the owner chose on purpose: no alert (the WhatsApp number was removed from Meta on purpose, 29 Nov 2026). */
+const VENDOR_IGNORE = /whatsapp phone number removed|marketing message can send/i;
+
 export const vendorAlert = (mail) => {
   const domain = mail.from.email.split("@")[1] || "";
   if (!VENDOR_DOMAINS.test(domain) && !/meta for business|whatsapp|razorpay/i.test(mail.from.name || "")) return null;
   const text = `${mail.subject} ${mail.text.slice(0, 400)}`;
+  if (VENDOR_IGNORE.test(text)) return null;
   return VENDOR_ALERT.test(text) ? mail.subject || "Account alert" : null;
 };
 
@@ -194,7 +198,8 @@ export const SITE_FACTS = `How the site works:
 - Matches, interests and contact details are on the Home and Matches pages after logging in. Interest credits are used to send interests and unlock contacts; more can be bought from the site.
 - A member can hide their profile from Account; logging in again shows it again.
 - Few or no matching profiles: we are a new site and new families join every day. The paid year only starts on 1 March 2027 (everyone who joins before then is covered until 29 February 2028), so nothing is lost by waiting. We email them whenever someone sends them an interest or accepts theirs, so they don't need to keep checking.
-- Prices: https://www.seetharamakalyana.in/pricing`;
+- Prices: https://www.seetharamakalyana.in/pricing
+- Refunds: under the refund policy (https://www.seetharamakalyana.in/refund-policy) a payment is refunded only when registration failed but the money was deducted. All other payments (registration, renewals, interest credits, astrology) are non-refundable.`;
 
 const replySystem = (brief) => `You are the person in charge of support at Seetha Rama Kalyana and you reply to members' emails yourself. There is no separate team behind you: you own every problem.
 ${brief}
@@ -292,7 +297,7 @@ const repeatAlert = async (m, who, doc) => {
     .select("updatedAt")
     .lean();
   const since = Math.max(Date.now() - 30 * 86400000, lastOwnerAct?.updatedAt ? new Date(lastOwnerAct.updatedAt).getTime() : 0);
-  const mails = await OpsMail.find({ "from.email": email, needsTeam: true, createdAt: { $gt: new Date(since) } })
+  const mails = await OpsMail.find({ "from.email": email, $or: [{ needsTeam: true }, { category: "refund" }], createdAt: { $gt: new Date(since) } })
     .sort({ createdAt: 1 })
     .select("category summary")
     .lean();
@@ -436,6 +441,19 @@ export const refreshOpenRefunds = async () => {
     }
   }
   return changed;
+};
+
+/** What the first reply to a refund request says (owner, 29 Nov 2026). */
+export const REFUND_POLICY_REPLY = `Kindly explain that we can't refund this payment: under our refund policy (https://www.seetharamakalyana.in/refund-policy, include this link) a refund is given only when registration fails but the money is deducted, and all other payments are non-refundable. Ask them to be patient: the paid one-year membership only starts on 1 March 2027, and everyone who joins before then is covered until 29 February 2028, so they have a lot of extra time. We are a new site and are onboarding only new, genuine and serious families, so there may not be thousands of profiles yet, but every profile here is a serious one and more families join every day. We email them whenever someone sends them an interest or accepts theirs. Don't promise a refund or say anyone will review it.`;
+
+/** How many refund mails this sender wrote before this one (30 days, since the owner last acted on their mails). */
+const earlierRefundMails = async (email, exceptId) => {
+  const lastOwnerAct = await OpsAction.findOne({ module: "support", "payload.to": email, status: { $in: ["done", "cancelled"] }, decidedBy: { $nin: [null, "agent"] } })
+    .sort({ updatedAt: -1 })
+    .select("updatedAt")
+    .lean();
+  const since = Math.max(Date.now() - 30 * 86400000, lastOwnerAct?.updatedAt ? new Date(lastOwnerAct.updatedAt).getTime() : 0);
+  return OpsMail.countDocuments({ "from.email": email, category: "refund", _id: { $ne: exceptId }, createdAt: { $gt: new Date(since) } });
 };
 
 /** Cancels the older reply cards a newer mail now covers, and says so on the new card. */
@@ -599,11 +617,32 @@ const handleMail = async (config, m, delay) => {
       }
     }
     doc.matchedUser = user?._id;
+    // Their earlier refund mails (30 days, since the owner last acted on their mails).
+    const asked = await earlierRefundMails(m.from.email, doc._id);
+    // Paid but the account never came to be (the one case the policy refunds), charged twice, or already refunded: straight to the owner.
+    const open = payments.filter((p) => !p.refunded);
+    const owed = (!user && open.length > 0) || open.length > 1 || payments.some((p) => p.refunded);
+    if (!asked && !owed) {
+      // First ask (owner, 29 Nov 2026): the policy, kindly, and why waiting costs nothing. No card for the owner yet.
+      doc.draft = await draftReply(config, mail, REFUND_POLICY_REPLY);
+      await propose("support", {
+        type: "support.reply",
+        title: `Reply to ${who}: refund policy`,
+        reason: `${t.summary} First refund request: the reply explains the refund policy and asks them to be patient. If they write again about a refund, it comes to Needs you.${lookup}`,
+        effect: `Sends the drafted reply in ${t.language}. Nothing is refunded.`,
+        payload: { to: m.from.email, subject: m.subject, inReplyTo: m.messageId, draft: doc.draft },
+        ref,
+        runAt: hoursFromNow(delay),
+      });
+      return finish();
+    }
     doc.needsTeam = true;
     doc.draft = await draftReply(config, mail, "Confirm we have refunded their payment; it reaches the original payment method in 5–7 working days.");
     // One refund card per member: earlier open ones from the same person are folded into this one.
     const earlierRefunds = await OpsAction.find({ module: "support", type: "support.refund", status: { $in: WAITING }, "payload.to": m.from.email }).lean();
-    const again = earlierRefunds.length ? `They wrote ${earlierRefunds.length + 1} times about this refund. ` : "";
+    const again = `${earlierRefunds.length ? `They wrote ${earlierRefunds.length + 1} times about this refund. ` : asked ? `They have asked for a refund ${asked + 1} times; the first got the refund policy reply. ` : ""}${
+      !user && open.length ? "They paid but have no account: the policy refunds this case. " : open.length > 1 ? "Charged more than once. " : ""
+    }`;
     const card = await propose("support", {
       type: "support.refund",
       status: "needs_you",

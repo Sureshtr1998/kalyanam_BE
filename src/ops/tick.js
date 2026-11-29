@@ -296,6 +296,15 @@ const runTick = async ({ config, t, done, deadline, source }) => {
       { $set: { "payload.resolvedAt": new Date() } }
     ).catch(() => {});
   }
+  // Once: the WhatsApp number was removed from Meta on purpose (owner, 29 Nov 2026), so its "fix issue" alert leaves Today.
+  if (!config.migrations?.whatsappRemoved20261129) {
+    await OpsAction.updateMany(
+      { type: "support.vendor_alert", status: "info", "payload.resolvedAt": null, title: /marketing message can send|whatsapp phone number removed/i },
+      { $set: { "payload.resolvedAt": new Date() } }
+    )
+      .then(() => OpsConfig.updateOne({ _id: "ops" }, { $set: { "migrations.whatsappRemoved20261129": new Date() } }))
+      .catch((err) => console.error("[ops] whatsapp removed alert", err.message));
+  }
   // Once: alerts that no longer apply leave Today.
   if (!config.migrations?.staleAlerts20261127) {
     await tidyStaleAlerts()

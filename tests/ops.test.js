@@ -220,7 +220,20 @@ describe("support mail", () => {
     triage.mockReturnValue({ category: "refund", language: "English", summary: "Wants money back", mobile: "", email: "", confidence: 0.9 });
     inbox.push(mail(5, user.basic.email, "refund please"));
     await runSupportCycle();
+    // The first ask gets the refund policy reply, not a card for the owner.
+    expect(await OpsAction.exists({ type: "support.refund" })).toBeNull();
+    const policy = await OpsAction.findOne({ type: "support.reply", "payload.to": user.basic.email });
+    expect(policy).toMatchObject({ status: "scheduled" });
+    expect(policy.title).toMatch(/refund policy/);
+    const { REFUND_POLICY_REPLY } = await import("../src/ops/support.js");
+    expect(REFUND_POLICY_REPLY).toMatch(/refund-policy/);
+    expect(REFUND_POLICY_REPLY).toMatch(/1 March 2027/);
+
+    // Asking again brings it to Needs you.
+    inbox.push(mail(7, user.basic.email, "I want my refund, please"));
+    await runSupportCycle();
     const a = await OpsAction.findOne({ type: "support.refund" });
+    expect(a.reason).toMatch(/asked for a refund 2 times; the first got the refund policy reply/);
     expect(a.status).toBe("needs_you");
     expect(a.runAt).toBeUndefined();
     expect(a.payload.payments).toEqual([expect.objectContaining({ paymentId: "pay_1", amount: 351 })]);
@@ -499,19 +512,24 @@ describe("ad automation", () => {
 });
 
 describe("vendor alerts", () => {
-  it("raises one urgent alert for Meta's WhatsApp-number-removed mails and ignores newsletters", async () => {
+  it("raises one urgent alert for a Meta account problem, none for the WhatsApp number removed on purpose, and ignores newsletters", async () => {
+    const restricted = (uid) =>
+      mail(uid, "notification@facebookmail.com", "Your ad account has been restricted from advertising.", {
+        subject: "Your ad account is restricted",
+        from: { email: "notification@facebookmail.com", name: "Meta for Business" },
+      });
     const removed = (uid) =>
       mail(uid, "notification@facebookmail.com", "WhatsApp phone number removed from account. Your marketing messages can't be sent.", {
         subject: "Fix issue so that your marketing message can send",
         from: { email: "notification@facebookmail.com", name: "Meta for Business" },
       });
-    inbox.push(removed(101), removed(102), removed(103));
+    inbox.push(restricted(101), restricted(102), removed(103));
     inbox.push(mail(104, "news@facebookmail.com", "Brands using partnership ads saw a 71% increase.", { subject: "Discover how partnership ads can grow your reach", from: { email: "news@facebookmail.com", name: "Meta for Business" } }));
     await runSupportCycle();
     const alerts = await OpsAction.find({ type: "support.vendor_alert" });
     expect(alerts).toHaveLength(1);
     expect(alerts[0].priority).toBe("urgent");
-    expect(alerts[0].title).toMatch(/Fix issue/);
+    expect(alerts[0].title).toMatch(/restricted/);
     expect(triage).not.toHaveBeenCalled();
   });
 });
@@ -1780,6 +1798,7 @@ describe("refund requests and repeat-mail alerts", () => {
 
     razorpay.payments.all = vi.fn(async () => ({ items: [] }));
     inbox.push(mail(412, "nobody@example.test", "refund"));
+    inbox.push(mail(413, "nobody@example.test", "refund please, I paid"));
     await runSupportCycle();
     const none = await OpsAction.findOne({ type: "support.refund", "payload.to": "nobody@example.test" });
     expect(none.reason).toMatch(/No payment with their email or mobile in Razorpay/);
