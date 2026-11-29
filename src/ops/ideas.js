@@ -204,7 +204,7 @@ Days already with an organic post: ${[...new Set(upcoming.map((p) => ist(p.publi
     const row = { kind: s.kind, summary: s.summary, date };
     try {
       if (s.kind === "organic_post") {
-        if (config.modes.organic === "off") throw new Error("Organic posts are Off in Settings");
+        if (config.modes.organic === "off") throw new Error("Organic posts are switched off");
         let publishAt = atIst(date, 19, 30);
         if (publishAt < new Date(Date.now() + 2 * 3600000)) publishAt = atIst(ist(new Date(Date.now() + 86400000)).toISOString().slice(0, 10), 19, 30);
         const post = await OpsPost.create({

@@ -60,7 +60,7 @@ export const ask = async ({ task, tier = "sort", system, prompt, schema, maxToke
 
   const config = await getConfig();
   if ((await monthSpendUsd()) >= config.limits.claudeMonthlyUsd) {
-    throw new ClaudeUnavailable("This month's Claude budget is used up (Ops → Settings)");
+    throw new ClaudeUnavailable("This month's Claude budget is used up; it starts again next month");
   }
 
   const t = TIERS[tier];

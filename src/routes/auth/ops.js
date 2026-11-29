@@ -423,7 +423,7 @@ router.delete(
 /**
  * The full activity log: every action the agent took, planned or proposed,
  * newest first, with filters and paging.
- *   ?module=ads&status=done,failed&q=refund&from=2026-11-01&to=2026-11-30&page=1&limit=30
+ *   ?module=ads&status=done,failed&q=refund&from=2026-11-01&to=2026-11-30&page=1&limit=30&sort=next
  */
 router.get(
   "/manage/ops/activity",
@@ -443,7 +443,12 @@ router.get(
     const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 30));
     const page = Math.max(1, Number(req.query.page) || 1);
     const [items, total, byStatus] = await Promise.all([
-      OpsAction.find(q).sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      // sort=next: what runs soonest first (the "Coming up" section); otherwise newest first.
+      OpsAction.find(q)
+        .sort(req.query.sort === "next" ? { runAt: 1, createdAt: 1 } : { updatedAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
       OpsAction.countDocuments(q),
       OpsAction.aggregate([{ $match: { ...q, status: { $exists: true } } }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
     ]);

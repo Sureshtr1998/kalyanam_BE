@@ -399,7 +399,7 @@ export const raiseCeiling = async ({ config, settings, totalBudget, calib, yeste
     priority: "normal",
     title: `Daily budget ceiling raised: ₹${ceiling.toLocaleString("en-IN")} → ₹${next.toLocaleString("en-IN")}`,
     reason: `Budgets reached ${Math.round((totalBudget / ceiling) * 100)}% of the ceiling and the account earned ${ret.toFixed(2)}x over 14 days (target ${config.limits.scaleRoas}x).`,
-    effect: "Raises still go one step at a time, within the weekly growth limit. To stop at a fixed number, set the ceiling in Settings and turn off \"Raise the ceiling by itself\".",
+    effect: "Raises still go one step at a time, within the weekly growth limit.",
     payload: { dedupeKey: `ceiling:${next}`, whatsapp: true },
   });
   return next;
