@@ -1056,7 +1056,7 @@ describe("agent-planned ideas follow the ads rules", () => {
     });
     const r = await planIdea({ text: "Expand Kannada and trim Telugu", source: "review" });
     expect(r.steps.map((s) => s.status)).toEqual(["needs_you", "needs_you", "needs_you", "scheduled"]);
-    expect(r.steps[0].error).toMatch(/New ad sets are switched off/);
+    expect(r.steps[0].error).toMatch(/New ad sets are off for now/);
     expect(r.steps[1].error).toMatch(/below ₹500/);
     expect(r.steps[2].error).toMatch(/over 20%/);
   });

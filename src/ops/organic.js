@@ -349,7 +349,7 @@ export const planWeek = async () => {
   // Meta's API can't see posts scheduled by hand in Business Suite, so the agent plans
   // evenings only when the owner turns this on (for weeks without /weekly-posts).
   if (!config.organic?.planEvenings) {
-    return { skipped: "The agent's organic posts are off (Settings → Organic posts)." };
+    return { skipped: "The agent's organic posts are off." };
   }
   // The owner's standing ideas and the live prices join the idea list.
   const ownerIdeas = (await loadOwnerIdeas()).filter((i) => i.target !== "ads");

@@ -432,6 +432,9 @@ router.get("/manage/users", async (req, res) => {
           { "basic.mobile": re },
           { "basic.uniqueId": re },
           { "basic.referralId": re },
+          // A Razorpay payment or order ID finds who paid (the Payments tab was removed, 29 Nov 2026).
+          { "transactions.paymentId": re },
+          { "transactions.orderId": re },
         ],
       });
     }

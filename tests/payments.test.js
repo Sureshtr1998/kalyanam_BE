@@ -655,3 +655,17 @@ describe("broker commission totals", () => {
     expect(summary.body.commission).toMatchObject({ referred: 3, earned: 152, paid: 152, due: 0 });
   });
 });
+
+describe("admin member search by payment", () => {
+  it("finds who paid from a Razorpay payment or order ID", async () => {
+    const admin = await createUser({ rest: { isAdmin: true } });
+    const payer = await createUser({ rest: { transactions: [{ orderId: "order_FIND123", paymentId: "pay_FIND456", amountPaid: 351, note: "Registration" }] } });
+    await createUser();
+    for (const q of ["pay_FIND456", "order_FIND123"]) {
+      const res = await api().get(`/api/manage/users?q=${q}`).set("x-auth-token", tokenFor(admin));
+      expect(res.status).toBe(200);
+      const body = JSON.stringify(res.body);
+      expect(body).toContain(String(payer._id));
+    }
+  });
+});

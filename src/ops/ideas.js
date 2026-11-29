@@ -227,7 +227,7 @@ Days already with an organic post: ${[...new Set(upcoming.map((p) => ist(p.publi
         const a = await proposeIdeaCreatives({ campaignId: c.id, campaignName: c.name, adsetId: s.ad.adsetId, language: s.language, variants: s.ad.variants, runAt, reason, ideaId, path: s.ad.path, useWinner: !!s.ad.useWinningAdset });
         row.status = a?.status ?? "skipped (Ads is Off)";
       } else if (s.kind === "new_adset") {
-        if (auto && !settings.newAdsets) throw new Error("New ad sets are switched off (Ops → Settings → Ads rules); turn them on or schedule this yourself.");
+        if (auto && !settings.newAdsets) throw new Error("New ad sets are off for now: each ad set needs about 50 sign-ups a week for Meta to learn, so this idea wasn't planned as a new ad set.");
         if (auto && !gate.open) throw new Error(`Waits for the next batch of ad changes. ${gate.reason}`);
         const runAt = new Date(Math.max(noticeAt.getTime(), atIst(date, 6).getTime()));
         const a = await proposeIdeaAdset(s.adset, { runAt, reason, ideaId });

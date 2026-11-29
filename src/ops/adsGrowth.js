@@ -62,7 +62,7 @@ const MIN_WEEKLY_PAID_TO_EXPAND = 35;
 export const planNewAdset = async (runAt = hoursFromNow(24)) => {
   const config = await getConfig();
   const settings = adsSettings(config);
-  if (!settings.newAdsets) return { skipped: "New ad sets are switched off (Ops → Settings → Ads rules)" };
+  if (!settings.newAdsets) return { skipped: "New ad sets are switched off" };
   const recent = await OpsAction.exists({ type: "ads.new_adset", status: { $ne: "cancelled" }, createdAt: { $gte: new Date(Date.now() - 14 * 86400000) } });
   if (recent) return { skipped: "Already proposed a new ad set in the last 14 days" };
 
@@ -278,7 +278,7 @@ export const proposeIdeaAdset = async (plan, { runAt, reason, ideaId }) => {
   if (!base) throw new Error("No active ad set in that campaign to copy");
   const total = [...structure.campaigns, ...adsets].filter((e) => e.status === "ACTIVE").reduce((t, e) => t + (e.dailyBudget || 0), 0);
   const headroom = config.limits.maxDailySpend - total;
-  if (headroom < 200) throw new Error(`No room under the ₹${config.limits.maxDailySpend}/day limit (raise it in Settings → Limits)`);
+  if (headroom < 200) throw new Error(`No room under the ₹${config.limits.maxDailySpend}/day limit (the ceiling raises itself once the ads earn their target return)`);
   const budget = Math.max(200, Math.min(headroom, Math.round((plan.dailyBudget || 300) / 10) * 10));
   return propose("ads", {
     type: "ads.new_adset",

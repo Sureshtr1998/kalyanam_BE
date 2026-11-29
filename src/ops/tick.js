@@ -212,7 +212,7 @@ const watchFailures = async (name, prev, failed, error) => {
       priority: "urgent",
       title: `${JOB_LABEL[name] ?? name} is failing`,
       reason: `It failed ${fails === 1 ? "on its run" : `${fails} times in a row`} (since ${since}): ${error}`,
-      effect: "It runs again on its usual schedule, and this alert is marked resolved once it works. If it keeps failing, check Ops → Settings → Connections.",
+      effect: "It runs again on its usual schedule, and this alert is marked resolved once it works. If it keeps failing, a connection (Meta, mail, Google or GitHub) needs fixing: ask Claude Code to check it.",
       payload: { dedupeKey: `job_failing:${name}:${new Date(failingSince).toISOString()}`, job: name },
     });
   }
