@@ -2710,3 +2710,32 @@ describe("SEO changes deploy by themselves, blogs only", () => {
     }
   });
 });
+
+describe("calendar previews", () => {
+  it("a mail reply carries the member's own mail, without the quoted earlier messages", async () => {
+    const admin = await createUser({ rest: { isAdmin: true } });
+    const m = await OpsMail.create({
+      uid: 9701,
+      messageId: "<q9701@x>",
+      from: { email: "asker@example.test", name: "Asker" },
+      subject: "No profiles",
+      text: "I searched 17 castes and found nobody.\nWhat should I do?\n\nOn Sun, 29 Nov 2026 at 10:30, Team <contactus@seetharamakalyana.in> wrote:\n> Dear Member,\n> thanks",
+    });
+    await OpsAction.create({
+      module: "support",
+      type: "support.reply",
+      status: "scheduled",
+      title: "Reply to Asker",
+      runAt: new Date(Date.now() + 3600000),
+      payload: { to: "asker@example.test", draft: "Dear Asker, ..." },
+      ref: { kind: "mail", id: String(m._id) },
+    });
+    const from = new Date(Date.now() - 86400000).toISOString();
+    const to = new Date(Date.now() + 3 * 86400000).toISOString();
+    const res = await api().get(`/api/manage/ops/calendar?from=${from}&to=${to}`).set("x-auth-token", tokenFor(admin));
+    expect(res.status).toBe(200);
+    const a = res.body.actions.find((x) => x.title === "Reply to Asker");
+    expect(a.mail).toMatchObject({ subject: "No profiles", from: { name: "Asker" } });
+    expect(a.mail.text).toBe("I searched 17 castes and found nobody.\nWhat should I do?");
+  });
+});

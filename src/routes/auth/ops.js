@@ -131,7 +131,8 @@ router.get(
       OpsAction.find({ status: { $in: ["needs_you", "scheduled", "info", "shadow", "idea", "failed", "done"] } })
         .sort({ priority: -1, updatedAt: -1 })
         .limit(60)
-        .lean(),
+        .lean()
+        .then(withPreviews),
       spendSummary(),
       AdSnapshot.find({ level: "account" }).sort({ date: -1 }).limit(15).lean(),
       OpsReport.findOne({ kind: "weekly" }).sort({ createdAt: -1 }).lean(),
@@ -456,13 +457,36 @@ router.get(
   })
 );
 
-/** New-ad cards carry their ads' images and words, so the calendar can show what they'll look like. */
+/** A member's mail without the quoted earlier messages underneath it. */
+const withoutQuotes = (text = "") =>
+  String(text)
+    .split(/\n(?:On [^\n]{5,200}wrote:|-{2,}\s*Original Message|From: [^\n]*\n(?:Sent|Date): )/i)[0]
+    .split("\n")
+    .filter((l) => !/^\s*>/.test(l))
+    .join("\n")
+    .trim()
+    .slice(0, 4000);
+
+/**
+ * What the calendar's previews need: new-ad cards carry their ads' images and
+ * words; mail replies carry the member's own mail, so the owner sees what they
+ * asked (29 Nov 2026).
+ */
 const withPreviews = async (actions) => {
   const ids = actions.flatMap((a) => a.payload?.creativeIds ?? []).filter(Boolean);
-  if (!ids.length) return actions;
-  const found = await OpsCreative.find({ _id: { $in: ids } }).select("imageUrl primaryText title translation language audience status").lean();
+  const mailIds = actions.filter((a) => ["mail", "mail-manual"].includes(a.ref?.kind) && a.ref?.id).map((a) => a.ref.id);
+  const [found, mails] = await Promise.all([
+    ids.length ? OpsCreative.find({ _id: { $in: ids } }).select("imageUrl primaryText title translation language audience status").lean() : [],
+    mailIds.length ? OpsMail.find({ _id: { $in: mailIds } }).select("from subject text receivedAt createdAt").lean() : [],
+  ]);
   const byId = new Map(found.map((c) => [String(c._id), c]));
-  return actions.map((a) => (a.payload?.creativeIds ? { ...a, creatives: a.payload.creativeIds.map((id) => byId.get(String(id))).filter(Boolean) } : a));
+  const mailById = new Map(mails.map((m) => [String(m._id), m]));
+  return actions.map((a) => {
+    const out = a.payload?.creativeIds ? { ...a, creatives: a.payload.creativeIds.map((id) => byId.get(String(id))).filter(Boolean) } : { ...a };
+    const m = a.ref?.id && ["mail", "mail-manual"].includes(a.ref?.kind) ? mailById.get(String(a.ref.id)) : null;
+    if (m) out.mail = { from: m.from, subject: m.subject, at: m.receivedAt ?? m.createdAt, text: withoutQuotes(m.text) };
+    return out;
+  });
 };
 
 router.get(
