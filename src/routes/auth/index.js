@@ -16,6 +16,7 @@ import referralRoutes from "./referrals.js";
 import backupRoutes from "./backups.js";
 import opsRoutes from "./ops.js";
 import membershipRoutes from "./membership.js";
+import pnlRoutes from "./pnl.js";
 
 const router = Router();
 
@@ -46,6 +47,7 @@ router.use(membershipRoutes);
 // Admin panel + broker dashboard (all under /manage).
 router.use(abandonedRoutes);
 router.use(adSpendRoutes);
+router.use(pnlRoutes);
 router.use(backupRoutes);
 // Ops agent: admin Ops tab + the 15-minute tick.
 router.use(opsRoutes);

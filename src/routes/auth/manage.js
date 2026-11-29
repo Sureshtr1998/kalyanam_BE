@@ -304,7 +304,7 @@ export const periodRange = (period, now = Date.now()) => {
   }
 };
 
-const REVENUE_TYPE = {
+export const REVENUE_TYPE = {
   $switch: {
     branches: [
       { case: { $eq: ["$transactions.note", "Registration"] }, then: "registration" },

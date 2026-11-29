@@ -25,7 +25,7 @@ const CACHE_SECONDS = 15 * 60;
 const LEAD_ACTIONS = ["offsite_conversion.fb_pixel_lead", "lead"];
 const REG_ACTIONS = ["offsite_conversion.fb_pixel_complete_registration", "complete_registration"];
 
-const accountId = () => {
+export const accountId = () => {
   const raw = String(process.env.META_AD_ACCOUNT_ID || "").trim();
   return raw ? (raw.startsWith("act_") ? raw : `act_${raw}`) : "";
 };
@@ -43,7 +43,7 @@ const actionCount = (actions, types) => {
   return 0;
 };
 
-const graphGet = async (path, params) => {
+export const graphGet = async (path, params) => {
   const url = new URL(`${GRAPH}/${path}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, typeof v === "string" ? v : JSON.stringify(v));
   const res = await fetch(url, {
