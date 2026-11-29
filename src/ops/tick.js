@@ -285,6 +285,12 @@ const runTick = async ({ config, t, done, deadline, source }) => {
       .then((n) => OpsConfig.updateOne({ _id: "ops" }, { $set: { "migrations.ownReplies20261128b": new Date(), "migrations.ownReplies20261128c": new Date(), "migrations.ownRepliesCountB": n } }))
       .catch((err) => console.error("[ops] redraft replies", err.message));
   }
+  // Once: waiting replies are redrafted to win over unhappy members (owner, 29 Nov 2026).
+  if (!config.migrations?.winOver20261129) {
+    await redraftPassedReplies({ all: true })
+      .then((n) => OpsConfig.updateOne({ _id: "ops" }, { $set: { "migrations.winOver20261129": new Date(), "migrations.winOverCount": n } }))
+      .catch((err) => console.error("[ops] win-over redraft", err.message));
+  }
   // Once: MSG91 auto-recharge refills below ₹100 (owner, 28 Nov 2026), so the old ₹500 alert line goes.
   if (!config.migrations?.msg91Recharge20261128) {
     await OpsConfig.updateOne(
