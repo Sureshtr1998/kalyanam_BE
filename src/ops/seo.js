@@ -277,6 +277,8 @@ export const runSeoWeekly = async () => {
       .limit(12)
       .lean(),
   ]);
+  // The learning system scores every opening as expected sign-ups a month (src/ops/brain/seoBrain.js).
+  const scored = await import("./brain/index.js").then((b) => b.brainSeoCandidates(data)).catch(() => null);
   const index = config.seoIndex?.results ?? [];
   const notIndexed = index.filter((r) => r.indexed === false);
   const out = await ask({
@@ -310,6 +312,9 @@ ${data.queryPages.filter((r) => r.impressions >= 2).slice(0, 150).map((r) => `${
 What people search on Google (Google's search suggestions in India, strongest first: query | strength | suggested for N seeds):
 ${(data.demand ?? []).length ? data.demand.slice(0, 120).map((d) => `${d.query} | ${d.score} | ${d.seeds}`).join("\n") : "(not available this week)"}
 
+The learning system's estimate for each opening (expected sign-ups a month; its click rates and conversion are learned from our own data and corrected as past changes are scored). Prefer the top unless the data above shows a better reason:
+${scored?.lines || "(not available this week)"}
+
 Blog posts Google has NOT indexed (checked ${config.seoIndex?.at ? new Date(config.seoIndex.at).toISOString().slice(0, 10) : "–"}): ${notIndexed.length ? notIndexed.map((r) => `${r.url.replace(SITE_URL(), "")} (${r.state})`).join("; ") : index.length ? "none" : "not checked yet"}
 
 Recent SEO changes: ${recent.length ? recent.map((r) => `${new Date(r.createdAt).toISOString().slice(0, 10)} ${r.title}: ${r.effect ?? r.reason ?? ""}`).join(" || ") : "none yet"}
@@ -318,9 +323,11 @@ Is a blog change worth making this week? If so, give the change as up to 3 concr
     schema: {
       type: "object",
       additionalProperties: false,
-      required: ["worth", "why", "title", "changes"],
+      required: ["worth", "why", "title", "changes", "targetQuery", "kind"],
       properties: {
         worth: { type: "boolean" },
+        targetQuery: { type: "string", description: "The one main search phrase this change targets, exactly as in the lists above; empty if no change" },
+        kind: { type: "string", enum: ["new", "rewrite"], description: "A new post, or a rewrite of an existing page" },
         why: { type: "string", description: "One or two lines: the search demand and data that make it worth it (name the main phrase), or why not" },
         title: { type: "string", description: "Short name of this week's blog change, max 8 words" },
         changes: {
@@ -356,6 +363,12 @@ Is a blog change worth making this week? If so, give the change as up to 3 concr
       dedupeKey: `seo:${data.range.endDate}`,
     },
   });
+  // Written down now, checked 8 weeks after: how many impressions (new post) or clicks (rewrite) it really brought.
+  if (card && scored) {
+    await import("./brain/index.js")
+      .then((b) => b.recordSeoPrediction({ targetQuery: out.targetQuery, kind: out.kind, candidates: scored.candidates }))
+      .catch((err) => console.error("[ops] brain seo prediction", err.message));
+  }
   return { clicks: data.total.clicks, worth: true, scheduled: card ? String(card._id) : null };
 };
 

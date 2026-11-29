@@ -397,6 +397,19 @@ export const planWeek = async () => {
     return { skipped: "Every evening next week already has a post", ...daily };
   }
   const maxJoin = Math.max(1, Math.floor(freeDays.length / 3));
+  // The learning system picks each evening's idea from what has brought sign-ups, with room for tests (src/ops/brain).
+  const picks = await import("./brain/index.js")
+    .then((b) =>
+      b.brainOrganicPicks({
+        slots: freeDays.map((d) => ({ day: d, language: languageForDay(monday, d) })),
+        ideas: IDEA_KEYS.filter((k) => ideaTarget(k) !== "ads"),
+        required: ["pricing", ...ownerIdeas.map((i) => i.key)],
+      })
+    )
+    .catch((err) => {
+      console.error("[ops] brain organic", err.message);
+      return null;
+    });
 
   const last = await OpsPost.find({ status: { $in: ["published", "scheduled"] } }).sort({ publishAt: -1 }).limit(14).lean();
   const perf = performanceSummary(performance, signups);
@@ -428,6 +441,7 @@ Writing:
 - Hashtags: language + matrimony, community, region or city. No generic spam tags.`,
     prompt: `Plan exactly ${freeDays.length} post(s), only for these days (0 = Monday): ${freeDays.join(", ")}. Languages: ${freeDays.map((d) => `${d}=${languageForDay(monday, d)}`).join(", ")}.
 Week starting ${monday.toDateString()}. The other evenings already have posts; don't plan them.
+${picks?.length ? `The learning system chose each evening's idea from which ideas brought sign-ups (keep these ideas exactly; this is how it learns what works): ${picks.map((p) => `${p.day}=${p.idea} (${p.role === "test" ? "a test" : p.role})`).join(", ")}.` : ""}
 Recent agent posts (don't repeat these ideas): ${last.map((p) => `${p.topic} (${p.language}${p.format === "join" ? ", join" : ""})`).join("; ") || "none yet"}.
 How the last 4 weeks of posts did (${perf.count} posts, ${perf.signups} sign-ups traced to post links). They are ranked by sign-ups, then link clicks per reach, then engagement per reach. On Instagram, links can't be clicked, so profile visits show interest:
 Best: ${perf.best.join("\n") || "no data yet"}
@@ -445,6 +459,7 @@ ${brides ? `Brides are ${Math.round(brides.share * 100)}% of new members (${brid
 
   let made = 0;
   let joins = 0;
+  const created = [];
   for (const p of checked.kept) {
     if (taken.has(dayKey(p.day))) continue;
     taken.add(dayKey(p.day));
@@ -470,8 +485,13 @@ ${brides ? `Brides are ${Math.round(brides.share * 100)}% of new members (${brid
       platforms: igConfigured() ? ["facebook", "instagram"] : ["facebook"],
       status: "design",
     });
+    created.push({ code: postCode(language, publishAt), publishAt, language, idea: IDEA_KEYS.includes(p.idea) ? p.idea : undefined, topic: p.topic });
     made++;
   }
+  // Each post's expected sign-ups, checked a week after it goes out.
+  await import("./brain/index.js")
+    .then((b) => b.recordOrganicPredictions(created, picks))
+    .catch((err) => console.error("[ops] brain organic predictions", err.message));
   await requestRenders();
   await notice("organic", {
     type: "organic.week_planned",

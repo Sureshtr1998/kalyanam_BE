@@ -22,6 +22,11 @@ import { runMembershipCycle, showInactivityHidden } from "../utils/membership.js
 
 // Handlers register themselves on import.
 import "./dev.js";
+import { judgeBrainVersions, runBrainArchitect } from "./brainArchitect.js";
+
+/** The learning system loads lazily, so a fault in it can't stop the other jobs. */
+const brain = () => import("./brain/index.js");
+const brainOn = (c) => (c.modes?.brain ?? "live") !== "off";
 
 /*
  * One "tick" every 15 minutes (QStash schedule, with a daily Vercel Cron as
@@ -118,6 +123,27 @@ const JOBS = [
     run: () => runSeoWeekly(),
   },
   {
+    // The learning system: scores what's due and re-tunes itself, every morning.
+    name: "brainDaily",
+    ready: (c) => brainOn(c),
+    due: (last, t) => last?.date !== t.date && t.hour >= 7.5,
+    run: async () => (await brain()).runBrainDaily(),
+  },
+  {
+    // Mondays after the plans: findings, shadow → live for ad budgets, the digest, and judging its own code changes.
+    name: "brainWeekly",
+    ready: (c) => brainOn(c),
+    due: (last, t) => t.day === 1 && t.hour >= 12 && last?.date !== t.date,
+    run: async () => ({ ...(await (await brain()).runBrainWeekly()), versions: await judgeBrainVersions().catch((err) => ({ error: err.message })) }),
+  },
+  {
+    // Every 4 weeks (checked Mondays): the architect reads the Brain's record and improves its code if clearly worth it.
+    name: "brainArchitect",
+    ready: (c) => brainOn(c) && claudeConfigured(),
+    due: (last, t) => t.day === 1 && t.hour >= 13 && last?.date !== t.date,
+    run: () => runBrainArchitect(),
+  },
+  {
     // Ideas nobody scheduled or cancelled for 48 h get planned (one per hour).
     name: "ideasAuto",
     ready: () => claudeConfigured(),
@@ -153,6 +179,9 @@ const JOB_LABEL = {
   seoIndex: "The blog indexing check (Google)",
   ideasAuto: "Planning waiting ideas",
   tools: "Reading the tools' balances",
+  brainDaily: "The learning system's daily scoring",
+  brainWeekly: "The learning system's weekly report",
+  brainArchitect: "The learning system's monthly self-review",
   reminders: "Sending reminders to unpaid sign-ups and unverified members",
 };
 

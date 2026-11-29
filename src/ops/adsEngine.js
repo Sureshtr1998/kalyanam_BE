@@ -506,6 +506,12 @@ export const brakes = ({ units, limits, now = new Date(), noticeHours = limits.a
     const w14 = windowStats(days.slice(-14));
     if (last3.spend < RULES.brakeMinSpend3 || w14.paid < RULES.minPaid7 || !Number.isFinite(w14.cpp)) continue;
     if (!(last3.paid === 0 || last3.cpp >= RULES.brakeRatio * w14.cpp)) continue;
+    // Meta keeps adding sign-ups to its newest days for up to a week, so they always look worse:
+    // our own joins must confirm the drop before anything is cut (29 Nov 2026).
+    if (w14.real > 0) {
+      const realCost3 = last3.real ? last3.spend / last3.real : Infinity;
+      if (realCost3 < RULES.brakeRatio * (w14.spend / w14.real)) continue;
+    }
     if (!raiseFree(u, now, noticeHours)) continue;
     // New or paused ads make costs wobble for a few days while Meta learns them: not a reason to brake.
     if (since(u.lastStructureChangeAt, now) < RULES.structureLearningDays * DAY) continue;

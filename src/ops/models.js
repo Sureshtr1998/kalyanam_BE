@@ -8,7 +8,7 @@ const { Schema, model } = mongoose;
 
 /** Each module runs in one of three modes. */
 export const MODES = ["off", "shadow", "live"];
-export const MODULES = ["ads", "organic", "support", "comments", "seo", "dev", "tools"];
+export const MODULES = ["ads", "organic", "support", "comments", "seo", "dev", "tools", "brain"];
 
 /** The owner's standing wishes for Meta ads; the agent reads them before planning anything. */
 export const DEFAULT_ADS_PREFERENCES = `- Ads run in all 4 languages (Kannada, Telugu, Tamil, Hindi) at all times. Budgets, ad sets and ads may change, but never leave a language without ads.
@@ -29,6 +29,8 @@ const ConfigSchema = new Schema(
       seo: { type: String, enum: MODES, default: "live" },
       dev: { type: String, enum: MODES, default: "live" },
       tools: { type: String, enum: MODES, default: "live" },
+      // The learning system (src/ops/brain): reports, findings and its own improvements.
+      brain: { type: String, enum: MODES, default: "live" },
     },
     limits: {
       // Hard ceiling for the sum of all daily budgets (₹).
@@ -102,6 +104,8 @@ const ConfigSchema = new Schema(
     // The monthly algorithm review (src/ops/algorithm.js): { version, everyDays, nextReviewAt,
     // lastReviewAt, lastSummary, tuning: { RULES key: value }, history: [...] }.
     algorithm: { type: Schema.Types.Mixed, default: {} },
+    // The learning system (src/ops/brain): { adsMode, adsShadowSince, params, models, lastWeekly, architect, versions }.
+    brain: { type: Schema.Types.Mixed, default: {} },
     // Which blog posts Google has indexed (seo.js runSeoIndex, Mondays): { at, results: [{ url, indexed, state }] }.
     seoIndex: { type: Schema.Types.Mixed, default: null },
     // Vital flows (e.g. registration OTPs): consecutive failures, so a breakage is noticed.

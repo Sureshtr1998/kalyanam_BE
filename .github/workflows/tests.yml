@@ -1,0 +1,25 @@
+name: Tests
+
+# Runs the whole test suite on every branch the Ops agent pushes, and on pull
+# requests. The learning system's own code changes (src/ops/brainArchitect.js)
+# go live only when this passes.
+on:
+  push:
+    branches: ["claude/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run

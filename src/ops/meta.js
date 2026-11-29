@@ -135,7 +135,7 @@ export const fetchStructure = async () => {
   const act = accountId();
   const [campaigns, adsets] = await Promise.all([
     graphAll(`${act}/campaigns`, { fields: "id,name,daily_budget,effective_status,updated_time", limit: 200 }),
-    graphAll(`${act}/adsets`, { fields: "id,name,campaign_id,daily_budget,effective_status,updated_time", limit: 200 }),
+    graphAll(`${act}/adsets`, { fields: "id,name,campaign_id,daily_budget,effective_status,updated_time,learning_stage_info", limit: 200 }),
   ]);
   const rupees = (v) => (v ? Number(v) / 100 : null);
   return {
@@ -148,6 +148,8 @@ export const fetchStructure = async () => {
       dailyBudget: rupees(s.daily_budget),
       status: s.effective_status,
       updatedAt: s.updated_time,
+      // Meta's own learning phase: LEARNING (still learning: don't touch), SUCCESS (learned), FAIL (learning limited).
+      learning: s.learning_stage_info?.status ?? null,
     })),
   };
 };

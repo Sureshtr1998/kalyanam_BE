@@ -159,11 +159,13 @@ export const dispatchRender = () =>
 
 /** Scheduled SEO/dev ideas become requests when they run. */
 handle("dev.request", async (action) => {
-  const { repo = "fe", request, seo } = action.payload;
+  const { repo = "fe", request, seo, brain } = action.payload;
   // payload.mode is the agent module's mode ("live"/"shadow"), stamped by propose(); the request's own
   // read/write mode is devMode (older cards kept it in mode, so a read/write mode is still honoured).
   const mode = ["read", "write"].includes(action.payload.devMode) ? action.payload.devMode : action.payload.mode === "read" ? "read" : "write";
-  const made = await createRequest({ repo, mode, request, by: seo ? "Ops SEO agent" : "Ops agent (scheduled idea)" });
+  const made = await createRequest({ repo, mode, request, by: seo ? "Ops SEO agent" : brain ? "Ops learning system (architect)" : "Ops agent (scheduled idea)" });
+  // The learning system's own code change is checked and deployed by itself (brain.deploy in brainArchitect.js).
+  if (brain) return { ...made, next: { type: "brain.deploy", runAt: new Date(Date.now() + 3600000), payload: { issue: made.number, requestedAt: new Date(), title: action.payload.title, revertOf: action.payload.revertOf ?? null, revertTitle: action.payload.revertTitle, revertWhy: action.payload.revertWhy } } };
   // An SEO change is checked and deployed by itself (seo.deploy in seo.js).
   if (seo) return { ...made, next: { type: "seo.deploy", runAt: new Date(Date.now() + 3600000), payload: { issue: made.number, requestedAt: new Date() } } };
   return made;

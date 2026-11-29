@@ -563,6 +563,8 @@ export const runAdsCycle = async ({ weekly = false, midweek = false } = {}) => {
   }
 
   if (midweek && settings.midweekRaises === false) return { snapshot: snap.today, decisions: 0, skipped: "Mid-week raises are switched off" };
+  // Once the learning system sets budgets, it does so once a week only (fewer changes, less re-learning for Meta).
+  if (midweek && config.brain?.adsMode === "live") return { snapshot: snap.today, decisions: 0, skipped: "The learning system sets budgets once a week (Mondays)" };
   const calib = await accountCalibration(snap.yesterday);
   const units = await buildUnits(snap.structure, snap.yesterday, snap.tz, settings, calib);
   if (!midweek) {
@@ -571,17 +573,32 @@ export const runAdsCycle = async ({ weekly = false, midweek = false } = {}) => {
     const total = units.reduce((t, u) => t + (u.dailyBudget || 0), 0);
     await raiseCeiling({ config, settings, totalBudget: total, calib, yesterday: snap.yesterday }).catch((err) => console.error("[ops] ceiling", err.message));
   }
+  const increased = await increasedThisWeek();
   const result = decide({
     units,
     limits: config.limits,
     settings,
     calib,
-    increasedThisWeek: await increasedThisWeek(),
+    increasedThisWeek: increased,
     mode: midweek ? "midweek" : "weekly",
     noticeHours: config.limits.adNoticeHours,
   });
+  // The learning system (src/ops/brain) plans budgets too: in shadow it only predicts; live, its
+  // budget changes replace the rules' moves, cuts and raises. Loaded lazily: a fault there can't stop this run.
+  let decisions = result.decisions;
+  let brainLive = false;
+  if (!midweek) {
+    try {
+      const { brainAdsPlan } = await import("./brain/index.js");
+      const b = await brainAdsPlan({ units, structure: snap.structure, calib, increasedThisWeek: increased });
+      brainLive = b.live;
+      if (b.live) decisions = [...decisions.filter((d) => !BUDGET_TYPES.includes(d.type)), ...b.decisions];
+    } catch (err) {
+      console.error("[ops] brain ads", err.message);
+    }
+  }
   let made = 0;
-  for (const d of result.decisions) {
+  for (const d of decisions) {
     await propose(
       "ads",
       {
@@ -600,6 +617,7 @@ export const runAdsCycle = async ({ weekly = false, midweek = false } = {}) => {
   return {
     snapshot: snap.today,
     decisions: made,
+    brainLive,
     calib,
     average: result.average,
     states: result.evaluated.map((e) => ({ id: e.unit.id, name: e.unit.name, state: e.state, flags: e.flags, notes: e.notes })),

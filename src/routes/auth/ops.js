@@ -221,6 +221,15 @@ router.post(
   })
 );
 
+/** Ops → Brain: the learning system's models, accuracy, self-tuned numbers, versions and recent predictions. */
+router.get(
+  "/manage/ops/brain",
+  wrap(async (_req, res) => {
+    const { brainOverview } = await import("../../ops/brain/index.js");
+    return res.json(await brainOverview());
+  })
+);
+
 /** Ops → Algorithm: the current rules, their bounds, history, and the next review. */
 router.get(
   "/manage/ops/algorithm",
