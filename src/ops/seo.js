@@ -180,6 +180,75 @@ export const runSeoIndex = async () => {
   return { checked: results.length, indexed: results.filter((r) => r.indexed).length };
 };
 
+/* --------------------------- what people search --------------------------- */
+
+/**
+ * What general users type into Google, from Google's search suggestions
+ * (owner, 29 Nov 2026: "create blogs based on what general users search").
+ * Search Console only shows searches we already appear for; suggestions show
+ * demand we don't reach yet. Suggestions come roughly in order of popularity,
+ * so a phrase suggested early, and for several seeds, is searched more.
+ */
+export const DEMAND_SEEDS = [
+  "matrimony", "matrimony site", "best matrimony site", "free matrimony", "matrimony for",
+  "kannada matrimony", "telugu matrimony", "tamil matrimony", "hindi matrimony", "brahmin matrimony",
+  "kannada brahmin", "telugu brahmin", "tamil brahmin", "iyer matrimony", "iyengar matrimony",
+  "madhwa", "smartha", "vokkaliga matrimony", "lingayat matrimony", "reddy matrimony",
+  "second marriage", "divorcee matrimony", "nri matrimony", "matrimony bangalore", "matrimony hyderabad", "matrimony chennai",
+  "marriage bureau", "marriage broker", "how to find bride", "how to find groom", "bride search", "groom search",
+  "horoscope matching", "kundli matching", "jathaka matching", "porutham", "nakshatra matching", "gothra", "manglik",
+  "is matrimony", "how to choose", "questions to ask", "arranged marriage", "fake profiles matrimony", "matrimony safe",
+];
+/** Question words that turn a topic into the questions people ask. */
+const DEMAND_QUESTIONS = ["how to", "is", "which", "what is", "why"];
+/** Main words expanded letter by letter. */
+const DEMAND_ALPHABET = ["matrimony", "marriage", "brahmin"];
+
+const suggest = async (q) => {
+  const res = await fetch(`https://suggestqueries.google.com/complete/search?client=firefox&hl=en&gl=in&q=${encodeURIComponent(q)}`, {
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`suggest ${res.status}`);
+  const data = JSON.parse(await res.text());
+  return Array.isArray(data?.[1]) ? data[1].map((x) => String(x).toLowerCase().trim()).filter(Boolean) : [];
+};
+
+/**
+ * Google's suggestions for the seeds, the site's own top queries and the
+ * question forms of the main topics, ranked by how strongly Google suggests
+ * them. Never throws: no suggestions just means the week runs on Search Console.
+ * @param {string[]} [extraSeeds] e.g. the queries we already show for
+ * @returns {Promise<{ query: string, score: number, seeds: number }[]>}
+ */
+export const fetchSearchDemand = async (extraSeeds = []) => {
+  const seeds = [
+    ...DEMAND_SEEDS,
+    ...extraSeeds.map((x) => String(x).toLowerCase().trim()).filter((x) => x.length > 3).slice(0, 15),
+    ...DEMAND_QUESTIONS.map((w) => `${w} matrimony`),
+    ...DEMAND_QUESTIONS.map((w) => `${w} horoscope matching`),
+    ...DEMAND_QUESTIONS.map((w) => `${w} arranged marriage`),
+    // "matrimony a", "matrimony b"...: the long tail people type after the main words.
+    ...DEMAND_ALPHABET.flatMap((base) => [..."abcdefghijklmnopqrstuvwxyz"].map((c) => `${base} ${c}`)),
+  ];
+  const unique = [...new Set(seeds)];
+  const found = new Map();
+  for (let i = 0; i < unique.length; i += 8) {
+    const batch = unique.slice(i, i + 8);
+    const lists = await Promise.all(batch.map((q) => suggest(q).catch(() => [])));
+    lists.forEach((list, b) =>
+      list.forEach((query, rank) => {
+        // The seed echoed back says nothing about demand.
+        if (query === batch[b].trim()) return;
+        const f = found.get(query) ?? { query, score: 0, seeds: 0 };
+        f.score += 10 - Math.min(rank, 9);
+        f.seeds += 1;
+        found.set(query, f);
+      })
+    );
+  }
+  return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 150);
+};
+
 /* ------------------------------ the plan ------------------------------ */
 
 /** The SEO plan in the website repo (the agent keeps it current; it lives inside the blogs). */
@@ -198,6 +267,7 @@ const rowText = (q) => `${q.key} | ${q.clicks} clicks | ${q.impressions} impr | 
 export const runSeoWeekly = async () => {
   const config = await getConfig();
   const data = await fetchSeo();
+  data.demand = await fetchSearchDemand([...data.queries].sort((a, b) => b.impressions - a.impressions).map((q) => q.key)).catch(() => []);
   await OpsReport.create({ kind: "seo", period: `${data.range.startDate}..${data.range.endDate}`, data });
   if (await seoOpen()) return { clicks: data.total.clicks, skipped: "an SEO change is still on its way" };
   const [plan, recent] = await Promise.all([
@@ -215,7 +285,12 @@ export const runSeoWeekly = async () => {
     system: `You are the SEO lead for seetharamakalyana.in, a Hindu matrimony site (Kannada, Telugu, Tamil and Hindi families first, all of India).
 ${config.brief}
 You may only change the blog pages (/blog and its posts; the code lives in ${BLOG_DIR}). Within the blogs you have full freedom: new posts for what people search, rewriting posts, titles, descriptions, FAQs, internal links between posts, links from posts to the site's pages. Nothing outside the blogs.
-The goal is registrations, not just visits. Follow the SEO plan below; it ranks the work. Pick the single most valuable next step for this week (one new post, or one rewrite plus title fixes): usually the plan's highest open priority, unless the data shows a better opening or a past change needs fixing. Judge past changes on their pages' impressions, position and clicks.
+The goal is registrations, not just visits. Write for what people actually search (owner, 29 Nov 2026):
+- "What people search on Google" (Google's own search suggestions, strongest first) is the demand: real phrases general users type. Search Console shows only searches we already appear for.
+- The best openings are phrases with strong demand that fit our families (Hindu, Kannada/Telugu/Tamil/Hindi, brahmin and other communities, horoscope and marriage questions), where we show nowhere or below position 10, and where a helpful post can lead a family to register. Brand names of other sites are not topics.
+- A post targets one main phrase (in its title, URL slug, first heading and direct answer) and answers the related questions people search as its headings and FAQs.
+- Use the SEO plan below for the house rules and what's already done; pick the plan's priority over demand only when the demand is weak or already covered.
+Pick the single most valuable next step for this week (one new post, or one rewrite plus title fixes), unless a past change needs fixing first. Judge past changes on their pages' impressions, position and clicks.
 Only propose a change when it is worth it; otherwise say so. Never suggest invented success stories, counts, testimonials, ratings or promises.
 
 SEO PLAN (${PLAN_PATH}):
@@ -232,6 +307,9 @@ ${data.pages.map(rowText).join("\n")}
 Which page shows for which query (query → page, impressions, position):
 ${data.queryPages.filter((r) => r.impressions >= 2).slice(0, 150).map((r) => `${r.query} → ${r.page.replace(SITE_URL(), "")} | ${r.impressions} | ${r.position.toFixed(1)}`).join("\n")}
 
+What people search on Google (Google's search suggestions in India, strongest first: query | strength | suggested for N seeds):
+${(data.demand ?? []).length ? data.demand.slice(0, 120).map((d) => `${d.query} | ${d.score} | ${d.seeds}`).join("\n") : "(not available this week)"}
+
 Blog posts Google has NOT indexed (checked ${config.seoIndex?.at ? new Date(config.seoIndex.at).toISOString().slice(0, 10) : "–"}): ${notIndexed.length ? notIndexed.map((r) => `${r.url.replace(SITE_URL(), "")} (${r.state})`).join("; ") : index.length ? "none" : "not checked yet"}
 
 Recent SEO changes: ${recent.length ? recent.map((r) => `${new Date(r.createdAt).toISOString().slice(0, 10)} ${r.title}: ${r.effect ?? r.reason ?? ""}`).join(" || ") : "none yet"}
@@ -243,7 +321,7 @@ Is a blog change worth making this week? If so, give the change as up to 3 concr
       required: ["worth", "why", "title", "changes"],
       properties: {
         worth: { type: "boolean" },
-        why: { type: "string", description: "One or two lines: what in the data and the plan makes it worth it, or why not" },
+        why: { type: "string", description: "One or two lines: the search demand and data that make it worth it (name the main phrase), or why not" },
         title: { type: "string", description: "Short name of this week's blog change, max 8 words" },
         changes: {
           type: "array",

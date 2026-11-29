@@ -2339,6 +2339,28 @@ describe("ramp-up languages are managed by the agent", () => {
   });
 });
 
+describe("SEO search demand", () => {
+  it("ranks Google's suggestions by how strongly and how often they're suggested, skips seed echoes, and never throws", async () => {
+    const { fetchSearchDemand } = await import("../src/ops/seo.js");
+    const real = global.fetch;
+    global.fetch = vi.fn(async (url) => {
+      const q = decodeURIComponent(String(url).split("q=")[1]);
+      if (q === "matrimony") return { ok: true, text: async () => JSON.stringify([q, ["matrimony", "matrimony sites", "matrimony for divorced people"]]) };
+      if (q === "matrimony site") return { ok: true, text: async () => JSON.stringify([q, ["matrimony sites", "matrimony site free"]]) };
+      if (q === "kannada matrimony") throw new Error("offline");
+      return { ok: true, text: async () => JSON.stringify([q, []]) };
+    });
+    try {
+      const d = await fetchSearchDemand(["Kannada Matrimony"]);
+      expect(d[0]).toMatchObject({ query: "matrimony sites", seeds: 2 });
+      expect(d.find((x) => x.query === "matrimony")).toBeUndefined();
+      expect(d.map((x) => x.query)).toContain("matrimony for divorced people");
+    } finally {
+      global.fetch = real;
+    }
+  });
+});
+
 describe("SEO changes deploy by themselves, blogs only", () => {
   it("accepts only changes whose every file is under src/screens/blogs/", async () => {
     const { blogOnly } = await import("../src/ops/seo.js");
