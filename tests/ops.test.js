@@ -1557,7 +1557,8 @@ describe("WhatsApp alerts to the owner", () => {
     expect(call.system).toMatch(/no separate team/);
     expect(call.system).toMatch(/Never write that a team will check/);
     expect(call.system).toMatch(/win them over/);
-    expect(call.system).toMatch(/give us a chance to grow/);
+    expect(call.system).toMatch(/give us a chance until March/);
+    expect(call.system).toMatch(/partnering with marriage brokers/);
     expect(call.system).toMatch(/referral code field is optional/);
     expect(call.system).toMatch(/screenshot/);
     expect(call.system).toMatch(/Never state how many profiles/);
