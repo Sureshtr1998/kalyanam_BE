@@ -1,7 +1,7 @@
 import User from "../models/User.js";
 import Broker from "../models/Broker.js";
 import { AdSnapshot, OpsAction, OpsConfig, getConfig } from "./models.js";
-import { RULES, adDecisions, applyTuning, brakes, calibration, decide, emergencies, languageCalibration, languageCoverage, languageOf, tagLanguage } from "./adsEngine.js";
+import { RULES, adDecisions, applyTuning, brakes, calibration, decide, emergencies, isComeback, languageCalibration, languageCoverage, languageOf, tagLanguage } from "./adsEngine.js";
 import { IDEAS, judgeNewAds } from "./adsIdeas.js";
 import { handle, handleUndo, hoursFromNow, notice, propose } from "./actions.js";
 import {
@@ -238,7 +238,8 @@ const buildUnits = async (structure, yesterday, tz = TZ_FALLBACK, settings = {},
   const changes = await lastChanges();
   const real = await joinsByLanguage(since, tz).catch(() => new Map());
 
-  for (const c of structure.campaigns.filter((c) => active(c.status))) {
+  // The come-back campaign isn't a language: the language rules leave it alone (adsComeback.js manages it).
+  for (const c of structure.campaigns.filter((c) => active(c.status) && !isComeback(c.name))) {
     const sets = structure.adsets.filter((s) => s.campaignId === c.id && active(s.status));
     const adsetBudgets = sets.some((s) => s.dailyBudget);
     const owners = adsetBudgets ? sets.filter((s) => s.dailyBudget) : [c];
@@ -557,9 +558,11 @@ export const runAdsCycle = async ({ weekly = false, midweek = false } = {}) => {
       payload: { dedupeKey: `verdict:${list.map((j) => j.creative._id).join(",")}` },
     });
   }
+  // The come-back test: stopped early if too expensive, kept or stopped after 14 days (adsComeback.js).
+  const comeback = await import("./adsComeback.js").then((m) => m.watchComeback()).catch((err) => ({ error: err.message }));
   if (!weekly) {
     const braked = settings.brake !== false && config.modes.ads !== "off" ? await runBrakes(snap, settings, config).catch((err) => ({ error: err.message })) : null;
-    return { snapshot: snap.today, alarms: alarms.length, judged: judged.length, decisions: 0, braked };
+    return { snapshot: snap.today, alarms: alarms.length, judged: judged.length, decisions: 0, braked, comeback };
   }
 
   if (midweek && settings.midweekRaises === false) return { snapshot: snap.today, decisions: 0, skipped: "Mid-week raises are switched off" };

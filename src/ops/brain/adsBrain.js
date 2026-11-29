@@ -120,11 +120,13 @@ export const judgeLanguage = ({ unit, days, calib, value, params, learning = fal
   if (want >= budget * (1 + ADS.minChange) && pUp >= ADS.confidence) {
     const tired = (unit.frequency7 ?? 0) >= ADS.frequencyTired && !(unit.lastLaunchAt && now - new Date(unit.lastLaunchAt).getTime() < 7 * DAY);
     if (tired) return { ...out, action: "hold", why: `Would raise, but people see these ads ${unit.frequency7.toFixed(1)} times a week: fresh ads first. ${why}` };
-    const to = roundTo(Math.min(want, budget * (1 + ADS.maxStep)), 10);
+    // A unit may carry its own range (the come-back campaign: ₹300–₹1,500).
+    const to = roundTo(Math.min(want, budget * (1 + ADS.maxStep), unit.cap ?? Infinity), 10);
+    if (to <= budget) return { ...out, action: "hold", why: `At the top of its range. ${why}` };
     return { ...out, action: "raise", to, why };
   }
   if (want <= budget * (1 - ADS.minChange) && pDown >= ADS.confidence) {
-    const to = Math.max(ADS.floor, roundTo(Math.max(want, budget * (1 - ADS.maxStep)), 10));
+    const to = Math.max(unit.floor ?? ADS.floor, roundTo(Math.max(want, budget * (1 - ADS.maxStep)), 10));
     if (to < budget) return { ...out, action: "cut", to, why };
   }
   const probe = sinceChange >= ADS.probeAfterDays && fit.betaSd >= ADS.probeSd;
@@ -162,7 +164,9 @@ export const planBudgets = ({ views, ceiling, weeklyCapPct, increasedThisWeek = 
     const probe = views.filter((v) => v.probe && !changes.some((c) => c.view === v)).sort((a, b) => b.betaSd - a.betaSd)[0];
     if (probe) {
       const up = probe.want >= probe.budget && headroom >= probe.budget * ADS.probeStep;
-      const to = up ? roundTo(probe.budget * (1 + ADS.probeStep), 10) : Math.max(ADS.floor, roundTo(probe.budget * (1 - ADS.probeStep), 10));
+      const floor = probe.unit.floor ?? ADS.floor;
+      const cap = probe.unit.cap ?? Infinity;
+      const to = up ? Math.min(cap, roundTo(probe.budget * (1 + ADS.probeStep), 10)) : Math.max(floor, roundTo(probe.budget * (1 - ADS.probeStep), 10));
       if (to !== probe.budget) {
         probe.why = `A test step to learn how ${probe.unit.name} responds to spend (its curve is still uncertain: bend ${probe.beta.toFixed(2)} ± ${probe.betaSd.toFixed(2)}); held 2+ weeks. ${probe.why}`;
         changes.push({ view: probe, from: probe.budget, to, kind: "probe" });

@@ -93,6 +93,8 @@ const ConfigSchema = new Schema(
       // Who gets urgent alerts by email (blank = every admin's account email).
       alertEmail: { type: String, default: "" },
       preferences: { type: String, default: DEFAULT_ADS_PREFERENCES },
+      // The come-back test (adsComeback.js): { state: ready|testing|proven|stopped|failed, campaignId, adsetId, audienceId, adIds, creativeIds, launchedAt, ... }.
+      comeback: { type: Schema.Types.Mixed, default: null },
     },
     // Urgent alerts to the owner's own WhatsApp (MSG91 "ops_alert" template). Blank number = off.
     alerts: {

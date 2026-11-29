@@ -274,6 +274,52 @@ export const copyAdset = async (adsetId) => {
   return r.copied_adset_id ?? r.ad_object_ids?.[0]?.copied_id;
 };
 
+/** Copies a campaign without its ad sets, paused. Returns the new campaign's id. */
+export const copyCampaign = async (campaignId) => {
+  const r = await graphPost(`${campaignId}/copies`, { deep_copy: "false", status_option: "PAUSED" });
+  return r.copied_campaign_id ?? r.ad_object_ids?.[0]?.copied_id;
+};
+
+/** Copies an ad set (without its ads, paused) into another campaign. Returns the new ad set's id. */
+export const copyAdsetInto = async (adsetId, campaignId) => {
+  const r = await graphPost(`${adsetId}/copies`, { deep_copy: "false", status_option: "PAUSED", campaign_id: campaignId });
+  return r.copied_adset_id ?? r.ad_object_ids?.[0]?.copied_id;
+};
+
+/** Changes fields on a campaign, ad set or ad (name, targeting, budget...). */
+export const updateEntity = (entityId, fields) => graphPost(entityId, fields);
+
+/** Reads a campaign's own budget (CBO) in rupees, or null when the budgets sit on its ad sets. */
+export const fetchCampaignBudget = async (campaignId) => {
+  const r = await graphGet(campaignId, { fields: "daily_budget" });
+  return r?.daily_budget ? Number(r.daily_budget) / 100 : null;
+};
+
+/**
+ * A website audience from the pixel: people who fired `include` in the last
+ * `days` days, minus those who fired any of `exclude` (each with its own window).
+ * @param {{ name: string, pixelId: string, include: { event: string, days: number }, exclude: Array<{ event: string, days: number }> }} p
+ */
+export const createPixelAudience = async ({ name, pixelId, include, exclude = [] }) => {
+  const rule = (event, days) => ({
+    event_sources: [{ id: pixelId, type: "pixel" }],
+    retention_seconds: Math.round(days * 86400),
+    filter: { operator: "and", filters: [{ field: "event", operator: "eq", value: event }] },
+  });
+  const spec = {
+    inclusions: { operator: "or", rules: [rule(include.event, include.days)] },
+    ...(exclude.length ? { exclusions: { operator: "or", rules: exclude.map((x) => rule(x.event, x.days)) } } : {}),
+  };
+  const r = await graphPost(`${accountId()}/customaudiences`, { name, rule: JSON.stringify(spec), prefill: "true" });
+  return r.id;
+};
+
+/** The picture an ad shows (Meta's own image or thumbnail URL), for previews. */
+export const fetchAdPicture = async (adId) => {
+  const r = await graphGet(adId, { fields: "creative{image_url,thumbnail_url}" }).catch(() => null);
+  return r?.creative?.image_url ?? r?.creative?.thumbnail_url ?? null;
+};
+
 export const fetchAdset = (adsetId) => graphGet(adsetId, { fields: "id,name,campaign_id,daily_budget,targeting,effective_status" });
 
 /** True when Meta's Advantage+ audience is on: ages and gender are then only suggestions, and age_min can't go above 25. */

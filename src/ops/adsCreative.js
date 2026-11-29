@@ -434,7 +434,7 @@ export const creativeFieldsFor = (spec, { name, link, urlTags, hash, message, ti
 };
 
 /** Reads the ad a launch copies; throws when its format can't be copied. */
-const launchSpec = async (baseAdId) => {
+export const launchSpec = async (baseAdId) => {
   const spec = await step("Reading the ad it copies", () => fetchCreativeSpec(baseAdId));
   if (!spec?.object_story_spec?.link_data) {
     throw new Error("The best ad uses a format the agent can't copy (e.g. flexible or catalogue). Tap this card in Agent → Calendar to see the new images, then add them in Ads Manager by hand.");
@@ -469,7 +469,7 @@ const prepareCreative = async (c, spec) => {
  * conversion domain. Specs tied to the old ad's post are left out (Meta adds
  * the new post's own).
  */
-const trackingOf = async (baseAdId) => {
+export const trackingOf = async (baseAdId) => {
   const t = await step("Reading the ad's tracking", () => fetchAdTracking(baseAdId));
   const specs = (t?.tracking_specs ?? []).filter((s) => s.fb_pixel || s.dataset);
   return { ...(specs.length ? { tracking_specs: specs } : {}), ...(t?.conversion_domain ? { conversion_domain: t.conversion_domain } : {}) };

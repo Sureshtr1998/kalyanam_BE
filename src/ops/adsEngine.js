@@ -161,6 +161,13 @@ export const languageCoverage = ({ campaigns, adsets, ads, languages = REQUIRED_
       return null;
     })
     .filter(Boolean);
+/**
+ * The come-back campaign (people who started registering and didn't pay):
+ * it isn't a language campaign, so the language rules leave it alone; its own
+ * test (adsComeback.js) and later the learning system manage it.
+ */
+export const isComeback = (name = "") => /come ?back/i.test(String(name));
+
 /** "SRK | Kannada" → "Kannada" (English when no language is named). */
 export const languageOf = (name = "") => LANGS.find((l) => new RegExp(l, "i").test(name)) ?? "English";
 

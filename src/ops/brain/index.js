@@ -1,4 +1,4 @@
-import { OpsPost, getConfig } from "../models.js";
+import { OpsAction, OpsPost, getConfig } from "../models.js";
 import { notice } from "../actions.js";
 import { ADS, judgeLanguage, planBudgets, toDecisions, toPredictions } from "./adsBrain.js";
 import { organicPosteriors, pickOrganicIdeas } from "./organicBrain.js";
@@ -44,6 +44,26 @@ export const brainAdsPlan = async ({ units, structure, calib, increasedThisWeek 
     const learning = (structure?.adsets ?? []).some((s) => s.campaignId === u.id && s.status === "ACTIVE" && s.learning === "LEARNING");
     const frequency7 = u.days?.at(-1)?.frequency7 ?? 0;
     views.push(judgeLanguage({ unit: { ...u, frequency7 }, days, calib: u.calib ?? calib, value, params, learning, now, seed: Math.floor(now / DAY) }));
+  }
+  // The come-back campaign joins once its 14-day test proved it (adsComeback.js), within its own range.
+  const cb = config.ads?.comeback;
+  const cbCampaign = cb?.state === "proven" ? (structure?.campaigns ?? []).find((c) => c.id === cb.campaignId && c.status === "ACTIVE") : null;
+  if (cbCampaign) {
+    const lastChange = await OpsAction.findOne({ type: "ads.budget", status: "done", "payload.entityId": cbCampaign.id }).sort({ ranAt: -1 }).select("ranAt").lean();
+    const cbDays = await campaignDays(cbCampaign.id, { days: ADS.lookbackDays });
+    const cbLearning = (structure?.adsets ?? []).some((s) => s.campaignId === cbCampaign.id && s.status === "ACTIVE" && s.learning === "LEARNING");
+    views.push(
+      judgeLanguage({
+        unit: { id: cbCampaign.id, name: cbCampaign.name, language: "Come back", level: "campaign", dailyBudget: cbCampaign.dailyBudget ?? cb.budget, lastChangeAt: lastChange?.ranAt ?? cb.provenAt ?? cb.launchedAt, floor: 300, cap: 1500 },
+        days: cbDays,
+        calib,
+        value,
+        params,
+        learning: cbLearning,
+        now,
+        seed: Math.floor(now / DAY) + 1,
+      })
+    );
   }
   const plan = planBudgets({ views, ceiling: config.limits.maxDailySpend, weeklyCapPct: config.limits.maxWeeklyIncreasePct, increasedThisWeek, now });
   const live = state.adsMode === "live" && config.modes.ads === "live";

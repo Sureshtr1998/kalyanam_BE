@@ -22,6 +22,7 @@ import { runMembershipCycle, showInactivityHidden } from "../utils/membership.js
 
 // Handlers register themselves on import.
 import "./dev.js";
+import { prepareComeback } from "./adsComeback.js";
 import { judgeBrainVersions, runBrainArchitect } from "./brainArchitect.js";
 
 /** The learning system loads lazily, so a fault in it can't stop the other jobs. */
@@ -68,6 +69,13 @@ const JOBS = [
     ready: (c) => c.modes.ads !== "off" && metaConfigured(),
     due: (last) => !last || Date.now() - new Date(last.at).getTime() > 3 * HOUR,
     run: () => runAdsCycle(),
+  },
+  {
+    // Once (owner, 29 Nov 2026): builds the come-back test in Meta, paused, and asks the owner to approve it.
+    name: "adsComeback",
+    ready: (c) => c.modes.ads !== "off" && metaConfigured() && !c.ads?.comeback,
+    due: () => true,
+    run: () => prepareComeback(),
   },
   {
     // Fresh creatives for tired ad sets and at most one new ad set, each with notice.
@@ -179,6 +187,7 @@ const JOB_LABEL = {
   seoIndex: "The blog indexing check (Google)",
   ideasAuto: "Planning waiting ideas",
   tools: "Reading the tools' balances",
+  adsComeback: "Preparing the come-back test",
   brainDaily: "The learning system's daily scoring",
   brainWeekly: "The learning system's weekly report",
   brainArchitect: "The learning system's monthly self-review",

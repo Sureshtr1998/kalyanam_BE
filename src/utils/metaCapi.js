@@ -15,7 +15,7 @@ import crypto from "crypto";
 
 const GRAPH = "https://graph.facebook.com/v22.0";
 // The site's public pixel id (it is in every page's HTML); META_PIXEL_ID overrides it.
-const PIXEL = () => process.env.META_PIXEL_ID || "1199725088340553";
+export const PIXEL = () => process.env.META_PIXEL_ID || "1199725088340553";
 const TOKEN = () => process.env.META_CAPI_TOKEN || process.env.META_ADS_TOKEN;
 const SITE = () => (process.env.SITE_URL || "https://www.seetharamakalyana.in").replace(/\/+$/, "");
 
