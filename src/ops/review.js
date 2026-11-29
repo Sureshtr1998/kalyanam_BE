@@ -103,7 +103,8 @@ const IDEAS_SCHEMA = {
         additionalProperties: false,
         required: ["module", "title", "reason", "when"],
         properties: {
-          module: { type: "string", enum: ["ads", "organic", "support", "comments", "seo", "dev", "tools"] },
+          // No "dev": code changes are made with the owner in Claude Code, not suggested here (29 Nov 2026).
+          module: { type: "string", enum: ["ads", "organic", "support", "comments", "seo", "tools"] },
           title: { type: "string" },
           reason: { type: "string" },
           when: { type: "string", description: "Suggested date YYYY-MM-DD" },

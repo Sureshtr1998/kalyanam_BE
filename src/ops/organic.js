@@ -496,7 +496,7 @@ ${brides ? `Brides are ${Math.round(brides.share * 100)}% of new members (${brid
   await notice("organic", {
     type: "organic.week_planned",
     title: `Next week is written: ${made} evening post(s), ${daily.safety} safety post(s), ${daily.stories} stor${daily.stories === 1 ? "y" : "ies"}; images are being designed`,
-    reason: `${7 - freeDays.length ? `${7 - freeDays.length} evening(s) already had a post, so they were left alone. ` : ""}${checked.dropped ? `The quality check dropped ${checked.dropped} post(s). ` : ""}${joins} "join" post(s), the rest trust and value posts. Planned from how your last ${perf.count} posts did (${perf.signups} sign-ups traced to post links). Open Organic or Calendar to see or cancel any of them.`,
+    reason: `${7 - freeDays.length ? `${7 - freeDays.length} evening(s) already had a post, so they were left alone. ` : ""}${checked.dropped ? `The quality check dropped ${checked.dropped} post(s). ` : ""}${joins} "join" post(s), the rest trust and value posts. Planned from how your last ${perf.count} posts did (${perf.signups} sign-ups traced to post links). Tap any of them in the Calendar to see how it will look.`,
     payload: { dedupeKey: `week:${monday.toISOString().slice(0, 10)}` },
   });
   return { planned: made, joins, dropped: checked.dropped, skippedDays: 7 - freeDays.length, learnedFrom: perf.count, ...daily };

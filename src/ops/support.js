@@ -350,8 +350,8 @@ const repeatAlert = async (m, who, doc) => {
     title: `${who} has mailed ${mails.length} times${refund ? " about a refund" : ""} and needs you`.slice(0, 160),
     reason: mails.map((x, i) => `${i + 1}) ${x.summary || x.category}`).join(" ").slice(0, 500),
     effect: refund
-      ? "Refunds are never automatic: refund or reply from Ops → Support."
-      : "The agent couldn't settle this on its own. Reply from Ops → Support (Format my mail helps), or add the answer to the brief.",
+      ? "Refunds are never automatic: refund or reply from Needs you, at the top of the Calendar."
+      : "The agent couldn't settle this on its own. Reply from Needs you at the top of the Calendar (Format my mail helps).",
     payload: { dedupeKey: `repeat:${email}`, whatsappKey: `support:${email.toLowerCase()}`, to: email },
     ref: { kind: "mail", id: String(doc._id) },
   });

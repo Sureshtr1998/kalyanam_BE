@@ -452,9 +452,18 @@ router.get(
       OpsAction.countDocuments(q),
       OpsAction.aggregate([{ $match: { ...q, status: { $exists: true } } }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
     ]);
-    return res.json({ items, total, page, pages: Math.ceil(total / limit), byStatus: Object.fromEntries(byStatus.map((r) => [r._id, r.n])) });
+    return res.json({ items: await withPreviews(items), total, page, pages: Math.ceil(total / limit), byStatus: Object.fromEntries(byStatus.map((r) => [r._id, r.n])) });
   })
 );
+
+/** New-ad cards carry their ads' images and words, so the calendar can show what they'll look like. */
+const withPreviews = async (actions) => {
+  const ids = actions.flatMap((a) => a.payload?.creativeIds ?? []).filter(Boolean);
+  if (!ids.length) return actions;
+  const found = await OpsCreative.find({ _id: { $in: ids } }).select("imageUrl primaryText title translation language audience status").lean();
+  const byId = new Map(found.map((c) => [String(c._id), c]));
+  return actions.map((a) => (a.payload?.creativeIds ? { ...a, creatives: a.payload.creativeIds.map((id) => byId.get(String(id))).filter(Boolean) } : a));
+};
 
 router.get(
   "/manage/ops/calendar",
@@ -472,16 +481,24 @@ router.get(
       const day = ist.getUTCDay();
       const at = (h, m) => new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), h, m) - 5.5 * 3600000);
       if (day === 1) {
-        recurring.push({ at: at(9, 30), module: "ads", title: "Ads weekly decisions" });
+        recurring.push({ at: at(9, 30), module: "ads", title: "Meta ads: weekly budget plan" });
         recurring.push({ at: at(10, 30), module: "tools", title: "Weekly business review" });
-        recurring.push({ at: at(11, 0), module: "seo", title: "Search Console read" });
+        recurring.push({ at: at(11, 0), module: "seo", title: "SEO: this week's blog post chosen" });
+        recurring.push({ at: at(12, 0), module: "brain", title: "Learning system: weekly report on WhatsApp" });
       }
       if (day === 4) recurring.push({ at: at(10, 0), module: "organic", title: "Next week's posts planned" });
+    }
+    // The learning system's monthly self-review, on its date.
+    const arch = (await getConfig()).brain?.architect?.nextAt;
+    if (arch && new Date(arch) >= from && new Date(arch) <= to) {
+      const d = new Date(arch);
+      const ist = new Date(d.getTime() + 5.5 * 3600000);
+      recurring.push({ at: new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), 13, 0) - 5.5 * 3600000), module: "brain", title: "Learning system: monthly self-review" });
     }
     // Festivals and wedding periods the agent plans around (computed; see ops/hinduCalendar.js).
     const istDate = (d) => new Date(d.getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
     const festivals = hinduCalendar(istDate(from), istDate(to));
-    return res.json({ actions, posts, recurring, festivals });
+    return res.json({ actions: await withPreviews(actions), posts, recurring, festivals });
   })
 );
 

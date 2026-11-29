@@ -437,7 +437,7 @@ export const creativeFieldsFor = (spec, { name, link, urlTags, hash, message, ti
 const launchSpec = async (baseAdId) => {
   const spec = await step("Reading the ad it copies", () => fetchCreativeSpec(baseAdId));
   if (!spec?.object_story_spec?.link_data) {
-    throw new Error("The best ad uses a format the agent can't copy (e.g. flexible or catalogue). The new images are in Ops → Ads; add them by hand.");
+    throw new Error("The best ad uses a format the agent can't copy (e.g. flexible or catalogue). Tap this card in the Calendar to see the new images, then add them in Ads Manager by hand.");
   }
   return spec;
 };

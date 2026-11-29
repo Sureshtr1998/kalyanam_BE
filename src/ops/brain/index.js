@@ -211,7 +211,7 @@ export const runBrainWeekly = async (now = Date.now()) => {
     priority: "normal",
     title: "Weekly learning report",
     reason: lines.join(" ").slice(0, 900) || "Nothing new this week.",
-    effect: "Report only. The Brain acts on its own within its limits; details on Ops → Brain.",
+    effect: "Report only. The Brain acts on its own within its limits; details in Calendar → How it's learning.",
     payload: { dedupeKey: `brain.weekly:${new Date(now).toISOString().slice(0, 10)}`, whatsapp: true, whatsappKey: `brain.weekly:${new Date(now).toISOString().slice(0, 10)}` },
   });
   return { findings: findings.length, promoted, accuracy: ads };

@@ -55,7 +55,7 @@ const emailOwner = async (action) => {
   await sendMail({
     to,
     subject: `${ALERT_SUBJECT} ${action.title}`.slice(0, 180),
-    text: [action.title, "", action.reason, "", action.effect, "", `Open the Ops tab: ${SITE()}/admin?tab=ops`].filter((l) => l != null).join("\n"),
+    text: [action.title, "", action.reason, "", action.effect, "", `Open the Calendar: ${SITE()}/admin?tab=ops`].filter((l) => l != null).join("\n"),
     inReplyTo: undefined,
   });
   await OpsAction.updateOne({ _id: action._id }, { $set: { "payload.alertedAt": new Date() } });
