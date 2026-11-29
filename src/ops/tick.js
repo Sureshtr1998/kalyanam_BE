@@ -332,6 +332,10 @@ const runTick = async ({ config, t, done, deadline, source }) => {
       .then((n) => OpsConfig.updateOne({ _id: "ops" }, { $set: { "migrations.tidyDrafts20261129": new Date(), "migrations.tidyDraftsCount": n } }))
       .catch((err) => console.error("[ops] tidy drafts", err.message));
   }
+  // Once: the Brain's first run learned an SEO conversion from zero tracked sign-ups (tracking started that day): back to the prior.
+  if (!config.migrations?.brainSeoReset20261129) {
+    await OpsConfig.updateOne({ _id: "ops" }, { $set: { "brain.params.seoConversion": 0.02, "migrations.brainSeoReset20261129": new Date() } }).catch(() => {});
+  }
   // Once: MSG91 auto-recharge refills below ₹100 (owner, 28 Nov 2026), so the old ₹500 alert line goes.
   if (!config.migrations?.msg91Recharge20261128) {
     await OpsConfig.updateOne(

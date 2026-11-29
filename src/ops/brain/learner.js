@@ -1,3 +1,4 @@
+import User from "../../models/User.js";
 import { AdSnapshot, OpsReport } from "../models.js";
 import { calibration } from "../adsEngine.js";
 import { OpsPrediction, PARAMS, accuracy, brainState, saveBrain } from "./store.js";
@@ -95,7 +96,10 @@ export const selfTune = async (now = Date.now()) => {
   // SEO: sign-ups per search click, from the last 3 Search Console reads and search-engine sign-ups.
   const reports = await OpsReport.find({ kind: "seo" }).sort({ createdAt: -1 }).limit(3).lean();
   const clicks = reports[0]?.data?.total?.clicks;
-  if (clicks >= 30) {
+  // Search-engine sign-ups are tracked from 29 Nov 2026: learn only once a full 28 days of them exist.
+  const firstSeo = await User.findOne({ "acquisition.utmMedium": "seo" }).sort({ createdAt: 1 }).select("createdAt").lean();
+  const tracked = firstSeo && now - new Date(firstSeo.createdAt).getTime() >= 28 * DAY;
+  if (clicks >= 30 && tracked) {
     const signups = await seoSignups(new Date(now - 28 * DAY), new Date(now));
     next.seoConversion = toward(params.seoConversion, (signups + 1) / (clicks + 50), 0.5);
   }
