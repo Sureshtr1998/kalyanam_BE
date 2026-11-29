@@ -77,7 +77,7 @@ const JOBS = [
     ready: (c) => {
       const cb = c.ads?.comeback;
       const retry = cb?.state === "failed" && (cb.attempts ?? 1) < 3 && Date.now() - new Date(cb.at ?? 0).getTime() > 30 * 60000;
-      return c.modes.ads !== "off" && metaConfigured() && (!cb || retry);
+      return c.modes.ads !== "off" && metaConfigured() && (!cb || retry || (cb.rebuild && cb.state === "ready"));
     },
     due: () => true,
     run: () => prepareComeback(),
@@ -349,6 +349,10 @@ const runTick = async ({ config, t, done, deadline, source }) => {
   // Once: the Brain's first run learned an SEO conversion from zero tracked sign-ups (tracking started that day): back to the prior.
   if (!config.migrations?.brainSeoReset20261129) {
     await OpsConfig.updateOne({ _id: "ops" }, { $set: { "brain.params.seoConversion": 0.02, "migrations.brainSeoReset20261129": new Date() } }).catch(() => {});
+  }
+  // Once: the first come-back build went out without its opening lines (the reply was cut off): rebuild it before anyone approves.
+  if (!config.migrations?.comebackOpeners20261130 && config.ads?.comeback?.state === "ready") {
+    await OpsConfig.updateOne({ _id: "ops" }, { $set: { "ads.comeback.rebuild": true, "migrations.comebackOpeners20261130": new Date() } }).catch(() => {});
   }
   // Once: MSG91 auto-recharge refills below ₹100 (owner, 28 Nov 2026), so the old ₹500 alert line goes.
   if (!config.migrations?.msg91Recharge20261128) {

@@ -92,6 +92,17 @@ describe("the come-back test", () => {
     expect((await prepareComeback()).skipped).toMatch(/already ready/);
   });
 
+  it("can be rebuilt before approval: the old campaign is removed and its card replaced", async () => {
+    await prepareComeback();
+    await OpsConfig.updateOne({ _id: "ops" }, { $set: { "ads.comeback.rebuild": true } });
+    meta.copyAdsetInto.mockClear();
+    const r = await prepareComeback();
+    expect(r.prepared).toBe(true);
+    expect(meta.setStatus).toHaveBeenCalledWith("cmp_cb", "DELETED");
+    const cards = await OpsAction.find({ type: "ads.comeback_launch" }).sort({ createdAt: 1 }).lean();
+    expect(cards.map((c) => c.status)).toEqual(["cancelled", "needs_you"]);
+  });
+
   it("removes a half-built test if Meta refuses a step", async () => {
     meta.createCreative.mockRejectedValueOnce(new Error("Meta said no"));
     await expect(prepareComeback()).rejects.toThrow(/Meta said no/);

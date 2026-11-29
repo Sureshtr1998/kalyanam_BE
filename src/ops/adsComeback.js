@@ -1,5 +1,5 @@
 import User from "../models/User.js";
-import { AdSnapshot, OpsConfig, OpsCreative, getConfig } from "./models.js";
+import { AdSnapshot, OpsAction, OpsConfig, OpsCreative, getConfig } from "./models.js";
 import { ask } from "./claude.js";
 import { handle, handleUndo, notice, propose } from "./actions.js";
 import { REQUIRED_LANGUAGES, languageOf } from "./adsEngine.js";
@@ -94,9 +94,25 @@ Rules: warm and respectful, like a reminder from someone who wants to help; in t
         },
       },
     },
-    maxTokens: 800,
+    // Room for the model's thinking as well as the answer (800 was cut off, 29 Nov 2026).
+    maxTokens: 4000,
   });
-  return Object.fromEntries((out?.openers ?? []).filter((o) => o.line && o.line.length <= 120).map((o) => [o.language, o]));
+  // "Kannada (Kannada script)" or "kannada" still counts as Kannada.
+  const byLanguage = {};
+  for (const o of out?.openers ?? []) {
+    const lang = languages.find((l) => String(o.language ?? "").toLowerCase().startsWith(l.toLowerCase()));
+    if (lang && o.line && o.line.length <= 120) byLanguage[lang] = o;
+  }
+  return byLanguage;
+};
+
+/** The opening lines, with one retry for any language that came back without one. */
+const openersFor = async (languages) => {
+  const first = await writeOpeners(languages).catch(() => ({}));
+  const missing = languages.filter((l) => !first[l]);
+  if (!missing.length) return first;
+  const second = await writeOpeners(missing).catch(() => ({}));
+  return { ...first, ...second };
 };
 
 const mmdd = () => {
@@ -111,6 +127,13 @@ const mmdd = () => {
 export const prepareComeback = async () => {
   const config = await getConfig();
   const cb = config.ads?.comeback ?? {};
+  // A test not started yet can be rebuilt (e.g. its opening lines were missing): the old one is removed first.
+  if (cb.rebuild && cb.state === "ready") {
+    if (cb.campaignId) await setStatus(cb.campaignId, "DELETED").catch(() => {});
+    await OpsAction.updateMany({ type: "ads.comeback_launch", status: "needs_you" }, { $set: { status: "cancelled", decidedBy: "agent", error: "Replaced: rebuilt with its opening lines." } });
+    cb.state = "failed";
+    delete cb.campaignId;
+  }
   if (cb.state && !["failed", "stopped"].includes(cb.state)) return { skipped: `The come-back test is already ${cb.state}` };
 
   const structure = await fetchStructure();
@@ -122,7 +145,7 @@ export const prepareComeback = async () => {
   const baseAdset = structure.adsets.find((s) => s.campaignId === base.id && s.status === "ACTIVE");
   if (!baseAdset) throw new Error(`${base.name} has no running ad set to copy the setup from`);
 
-  const openers = await writeOpeners(best.map((b) => b.language)).catch(() => ({}));
+  const openers = await openersFor(best.map((b) => b.language));
   let campaignId = null;
   try {
     // An audience made by an earlier try is reused.
