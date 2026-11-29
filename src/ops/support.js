@@ -1,4 +1,5 @@
 import User from "../models/User.js";
+import Broker from "../models/Broker.js";
 import razorpay from "../config/razorpay.js";
 import { notify } from "../config/msg91Email.js";
 import { OpsAction, OpsMail, getConfig } from "./models.js";
@@ -51,7 +52,7 @@ export const looksLikeCompany = (mail) => {
 const TRIAGE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["category", "language", "summary", "mobile", "email", "confidence", "changes"],
+  required: ["category", "language", "summary", "mobile", "email", "confidence", "changes", "partner"],
   properties: {
     category: { type: "string", enum: ["company", "spam", "verification", "refund", "profile_change", "question", "complaint", "urgent"] },
     changes: {
@@ -72,6 +73,7 @@ const TRIAGE_SCHEMA = {
     mobile: { type: "string", description: "10-digit Indian mobile number written in the mail, or empty" },
     email: { type: "string", description: "Account email written in the mail body, or empty" },
     confidence: { type: "number", description: "0 to 1" },
+    partner: { type: "boolean", description: "true when the sender is a marriage broker, matchmaker or marriage bureau, or asks about partnering, the partner programme or a referral code for brokers" },
   },
 };
 
@@ -434,6 +436,34 @@ export const tidyWaitingDrafts = async () => {
   return n;
 };
 
+/**
+ * A mail from a partner, or from someone who wants to become one: an urgent
+ * alert with how to reach them, so the owner calls or replies personally.
+ * Every such mail alerts (its own WhatsApp key); the agent doesn't reply.
+ */
+const partnerAlert = (m, t, doc, broker, who) => {
+  const phone = broker?.phone || t.mobile || "";
+  const company = broker?.companyName ? ` (${broker.companyName})` : "";
+  return notice("support", {
+    type: "support.partner_mail",
+    priority: "urgent",
+    title: (broker ? `Partner ${broker.name}${company} mailed you` : `${who} wants to partner with us`).slice(0, 160),
+    reason: [
+      t.summary,
+      phone ? `Phone: ${phone}.` : "",
+      `Email: ${m.from.email}.`,
+      broker ? `Partner ${broker.status}${broker.referralId ? `, code ${broker.referralId}` : ""}.` : "Not a registered partner yet.",
+      `Subject: "${String(m.subject || "").slice(0, 100)}".`,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .slice(0, 600),
+    effect: "Alert only. Call or reply to them yourself; the agent doesn't reply to partners.",
+    payload: { dedupeKey: `partner:${m.messageId || doc._id}`, whatsappKey: `partner:${doc._id}`, to: m.from.email },
+    ref: { kind: "mail", id: String(doc._id) },
+  });
+};
+
 /** Reads new mail and turns each into actions. Returns how many were read. */
 export const runSupportCycle = async () => {
   const config = await getConfig();
@@ -590,6 +620,14 @@ const handleMail = async (config, m, delay) => {
   const mail = { ...m, text: thread, language: t.language };
   const ref = { kind: "mail", id: String(doc._id) };
   const who = `${m.from.name || m.from.email}`;
+
+  // Partners (registered brokers) and anyone asking to become one: straight to the owner's WhatsApp (owner, 29 Nov 2026).
+  const broker = await Broker.findOne({ email: String(m.from.email || "").toLowerCase() }).select("name companyName phone status referralId").lean();
+  if (broker || t.partner === true) {
+    await partnerAlert(m, t, doc, broker, who);
+    doc.status = "handled";
+    return doc.save();
+  }
 
   if (t.category === "company" || t.category === "spam") {
     doc.status = "ignored";

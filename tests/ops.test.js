@@ -2339,6 +2339,48 @@ describe("ramp-up languages are managed by the agent", () => {
   });
 });
 
+describe("partner mails", () => {
+  const goLive = () => OpsConfig.updateOne({ _id: "ops" }, { $set: { "modes.support": "live", "alerts.whatsapp": "919000000001" } }, { upsert: true });
+  let send;
+  beforeEach(async () => {
+    const { default: axios } = await import("axios");
+    Object.assign(process.env, { MSG91_AUTHKEY: "test-key", MSG91_WHATSAPP_SENDER_ID: "918000000000", MSG91_WHATSAPP_API: "https://msg91.example.test/bulk" });
+    send = vi.spyOn(axios, "post").mockResolvedValue({ data: { status: "success", hasError: false } });
+  });
+  afterEach(() => {
+    send.mockRestore();
+    for (const k of ["MSG91_AUTHKEY", "MSG91_WHATSAPP_SENDER_ID", "MSG91_WHATSAPP_API"]) delete process.env[k];
+  });
+
+  it("alerts the owner's WhatsApp at once for every mail from a registered partner, and doesn't reply", async () => {
+    await goLive();
+    const Broker = (await import("../src/models/Broker.js")).default;
+    await Broker.create({ name: "Raghu", companyName: "Shubha Vivaha", email: "raghu.broker@example.test", phone: "9876500001", password: "x", status: "approved", referralId: "RAG1234" });
+    triage.mockReturnValue({ category: "question", language: "English", summary: "Asks about commission", mobile: "", email: "", confidence: 0.9, changes: [], partner: false });
+    inbox.push(mail(601, "Raghu.Broker@example.test", "When is my commission paid?"));
+    inbox.push(mail(602, "raghu.broker@example.test", "Also, can I add more families?"));
+    await runSupportCycle();
+    const alerts = await OpsAction.find({ type: "support.partner_mail" }).sort({ createdAt: 1 });
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toMatchObject({ priority: "urgent" });
+    expect(alerts[0].title).toBe("Partner Raghu (Shubha Vivaha) mailed you");
+    expect(alerts[0].reason).toMatch(/Phone: 9876500001\..*code RAG1234/);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(await OpsAction.exists({ type: "support.reply", "payload.to": /raghu/i })).toBeNull();
+  });
+
+  it("alerts for someone asking to become a partner", async () => {
+    await goLive();
+    triage.mockReturnValue({ category: "question", language: "English", summary: "Marriage bureau wants to join as a partner", mobile: "9876500002", email: "", confidence: 0.9, changes: [], partner: true });
+    inbox.push(mail(603, "bureau@example.test", "I run a marriage bureau in Mysuru, how can I partner?"));
+    await runSupportCycle();
+    const a = await OpsAction.findOne({ type: "support.partner_mail" });
+    expect(a.title).toMatch(/wants to partner with us/);
+    expect(a.reason).toMatch(/Phone: 9876500002\..*Not a registered partner yet/);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("reply formatting", () => {
   it("turns a one-block reply into a proper email and leaves a formatted one alone", async () => {
     const { tidyReply } = await import("../src/ops/support.js");
