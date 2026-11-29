@@ -202,14 +202,15 @@ describe("support mail", () => {
     expect(cards[1].reason).toMatch(/They wrote 2 times/);
   });
 
-  it("asks the admin when the mobile belongs to a different email", async () => {
+  it("asks the sender for the registered details when the mobile belongs to a different email", async () => {
     await goLive();
     const user = await createUser();
     triage.mockReturnValue({ category: "verification", language: "English", summary: "No OTP", mobile: user.basic.mobile, email: "", confidence: 0.9 });
     inbox.push(mail(4, "someone.else@example.test", "verify me"));
     await runSupportCycle();
     const a = await OpsAction.findOne({ "ref.kind": "mail" });
-    expect(a.status).toBe("needs_you");
+    expect(a.status).toBe("scheduled");
+    expect(a.title).toMatch(/which account/);
     expect(await OpsAction.exists({ type: "support.verify" })).toBeNull();
     expect((await User.findById(user._id)).isVerified).toBe(false);
   });
@@ -559,16 +560,85 @@ describe("profile change requests", () => {
     expect((await User.findById(user._id)).basic.dob.toISOString().slice(0, 10)).toBe(before);
   });
 
-  it("sends pick-list fields to the admin instead of changing them", async () => {
+  it("tells members how to change fields they can edit themselves, without a card for the owner", async () => {
     await goLive();
     const user = await createUser();
     triage.mockReturnValue({ category: "profile_change", language: "English", summary: "Change qualification", mobile: "", email: "", confidence: 0.9, changes: [{ field: "qualification", value: "M.Tech" }] });
     inbox.push(mail(202, user.basic.email, "Please change my qualification to M.Tech"));
     await runSupportCycle();
     expect(await OpsAction.exists({ type: "support.profile_change" })).toBeNull();
-    const card = await OpsAction.findOne({ status: "needs_you" });
-    expect(card.reason).toContain("qualification → M.Tech");
+    expect(await OpsAction.exists({ status: "needs_you" })).toBeNull();
+    const reply = await OpsAction.findOne({ type: "support.reply", "payload.to": user.basic.email });
+    expect(reply.status).toBe("scheduled");
+    expect(reply.reason).toMatch(/Told how to change education themselves/);
+    const { ask } = await import("../src/ops/claude.js");
+    const call = ask.mock.calls.map((c) => c[0]).filter((o) => o.task === "support.reply").at(-1);
+    expect(call.prompt).toMatch(/Save profile/);
     expect((await User.findById(user._id)).basic.qualification).toBe("B.E");
+  });
+
+  it("still sends caste and unclear changes to the owner", async () => {
+    await goLive();
+    const user = await createUser();
+    triage.mockReturnValue({ category: "profile_change", language: "English", summary: "Change caste", mobile: "", email: "", confidence: 0.9, changes: [{ field: "caste", value: "Vaishya" }] });
+    inbox.push(mail(204, user.basic.email, "Please change my caste"));
+    await runSupportCycle();
+    const card = await OpsAction.findOne({ status: "needs_you" });
+    expect(card.reason).toContain("caste → Vaishya");
+  });
+
+  it("changes mobile, email and gender only from the registered email, never to one another account uses", async () => {
+    await goLive();
+    const user = await createUser();
+    const other = await createUser();
+    // From the registered email: mobile and gender change after the notice period.
+    triage.mockReturnValue({ category: "profile_change", language: "English", summary: "New number, wrong gender", mobile: "", email: "", confidence: 0.9, changes: [{ field: "mobile", value: "+91 91234 56789" }, { field: "gender", value: "Female" }] });
+    inbox.push(mail(205, user.basic.email, "My new number is 9123456789 and I am a bride, not groom"));
+    await runSupportCycle();
+    const a = await OpsAction.findOne({ type: "support.profile_change" });
+    expect(a.status).toBe("scheduled");
+    expect(a.payload.changes.map((c) => [c.field, c.value])).toEqual([["mobile", "9123456789"], ["gender", "Female"]]);
+    const { ask } = await import("../src/ops/claude.js");
+    const call = ask.mock.calls.map((c) => c[0]).filter((o) => o.task === "support.reply").at(-1);
+    expect(call.prompt).toMatch(/matches now show grooms/);
+    await execute(a._id);
+    const after = await User.findById(user._id);
+    expect(after.basic.mobile).toBe("9123456789");
+    expect(after.basic.gender).toBe("Female");
+
+    // An email already used by another account is refused, with a reply that says so.
+    triage.mockReturnValue({ category: "profile_change", language: "English", summary: "Change email", mobile: "", email: "", confidence: 0.9, changes: [{ field: "email", value: other.basic.email }] });
+    inbox.push(mail(206, user.basic.email, `Change my email to ${other.basic.email}`));
+    await runSupportCycle();
+    const refused = await OpsAction.findOne({ type: "support.reply", "payload.to": user.basic.email }).sort({ createdAt: -1 });
+    expect(refused.reason).toMatch(/Already used by another account/);
+    expect((await User.findById(user._id)).basic.email).toBe(user.basic.email);
+  });
+
+  it("asks for the request from the registered email when it comes from elsewhere", async () => {
+    await goLive();
+    const user = await createUser();
+    triage.mockReturnValue({ category: "profile_change", language: "English", summary: "Change email", mobile: user.basic.mobile, email: user.basic.email, confidence: 0.9, changes: [{ field: "email", value: "new.me@example.test" }] });
+    inbox.push(mail(207, "new.me@example.test", `My mobile ${user.basic.mobile}, old email ${user.basic.email}: please change to this email`));
+    await runSupportCycle();
+    expect(await OpsAction.exists({ type: "support.profile_change" })).toBeNull();
+    const reply = await OpsAction.findOne({ type: "support.reply", "payload.to": "new.me@example.test" });
+    expect(reply.status).toBe("scheduled");
+    expect(reply.reason).toMatch(/Not sent from the registered email/);
+    expect((await User.findById(user._id)).basic.email).toBe(user.basic.email);
+  });
+
+  it("an email change confirms to both the old and the new address", async () => {
+    await goLive();
+    const user = await createUser();
+    triage.mockReturnValue({ category: "profile_change", language: "English", summary: "Change email", mobile: "", email: "", confidence: 0.9, changes: [{ field: "email", value: "Fresh.Me@Example.test" }] });
+    inbox.push(mail(208, user.basic.email, "Please change my email to Fresh.Me@Example.test"));
+    await runSupportCycle();
+    const a = await OpsAction.findOne({ type: "support.profile_change" });
+    expect(a.payload.alsoTo).toBe("fresh.me@example.test");
+    await execute(a._id);
+    expect((await User.findById(user._id)).basic.email).toBe("fresh.me@example.test");
+    expect(sent.slice(-2).map((m) => m.to)).toEqual([user.basic.email, "fresh.me@example.test"]);
   });
 
   it("never changes a profile for an unmatched sender", async () => {
@@ -578,7 +648,9 @@ describe("profile change requests", () => {
     inbox.push(mail(203, "stranger@example.test", `Change name on ${user.basic.email}`));
     await runSupportCycle();
     expect(await OpsAction.exists({ type: "support.profile_change" })).toBeNull();
-    expect((await OpsAction.findOne({ status: "needs_you" })).title).toMatch(/can't match/);
+    const ask4 = await OpsAction.findOne({ type: "support.reply", "payload.to": "stranger@example.test" });
+    expect(ask4.status).toBe("scheduled");
+    expect(ask4.title).toMatch(/which account/);
     expect((await User.findById(user._id)).basic.fullName).toBe(user.basic.fullName);
   });
 
@@ -586,7 +658,10 @@ describe("profile change requests", () => {
     const { cleanChange } = await import("../src/ops/support.js");
     expect(cleanChange("dob", "2015-01-01")).toBeNull();
     expect(cleanChange("dob", "1985-11-05")).toBeInstanceOf(Date);
-    expect(cleanChange("email", "x@y.z")).toBeNull();
+    expect(cleanChange("email", "not an email")).toBeNull();
+    expect(cleanChange("mobile", "12345")).toBeNull();
+    expect(cleanChange("gender", "Groom")).toBe("Male");
+    expect(cleanChange("caste", "x")).toBeNull();
   });
 });
 

@@ -6,6 +6,7 @@ import { ask } from "./claude.js";
 import { fetchNewMail, sendMail } from "./mail.js";
 import { handle, handleUndo, hoursFromNow, notice, propose } from "./actions.js";
 import { ageInYears, parseFloatingDate } from "../utils/dates.js";
+import { EMAIL_RE, MOBILE_RE, normalizeEmail } from "../utils/constants.js";
 
 /*
  * Support mail. Every new mail is sorted; then:
@@ -80,7 +81,7 @@ Categories:
 - spam: scams, SEO/marketing pitches, junk
 - verification: a member says they can't verify their account, didn't get the OTP, or asks to be verified
 - refund: asks for money back
-- profile_change: asks to correct or change something on their profile (date of birth, name spelling, city, education, job, caste, photo...)
+- profile_change: asks to correct or change something on their profile or account (date of birth, name spelling, city, education, job, caste, photo, mobile number, email, gender...)
 - urgent: harassment, threats, safety concerns, fake profiles cheating someone, police or legal matters, payment taken twice or other payment disputes
 - complaint: unhappy about the service (not urgent)
 - question: anything else a member or family asks
@@ -577,13 +578,14 @@ const handleMail = async (config, m, delay) => {
         runAt: hoursFromNow(delay),
       });
     } else {
+      // Only asks for details, so it goes out by itself (owner, 29 Nov 2026); 3+ mails reach the owner's WhatsApp.
       doc.needsTeam = true;
       await propose("support", {
         type: "support.reply",
-        status: "needs_you",
-        title: `Can't match ${who} to an account`,
+        runAt: hoursFromNow(delay),
+        title: `Reply to ${who}: which account?`,
         reason: `${t.summary} Mobile "${t.mobile || "none"}", email "${email || m.from.email}" don't point to the same account${byMobile ? ` (the mobile belongs to ${byMobile.basic.email})` : ""}.`,
-        effect: "Waits for you. Ask them for the registered mobile and email, or verify by hand in Members.",
+        effect: `Sends the drafted reply in ${t.language}, asking for the registered mobile and email. Nothing is verified.`,
         payload: { to: m.from.email, subject: m.subject, inReplyTo: m.messageId, draft: await draftReply(config, mail, "Ask them to reply with the mobile number and email they registered with, so we can verify their account.") },
         ref,
       });
@@ -699,7 +701,14 @@ const AUTO_FIELDS = {
   gothra: { path: "basic.gothra", label: "Gothra" },
   subCaste: { path: "basic.subCaste", label: "Sub-caste" },
   workCity: { path: "personal.workCity", label: "Work city" },
+  // Who the account belongs to: changed only on a request sent from the account's own registered email (owner, 29 Nov 2026).
+  mobile: { path: "basic.mobile", label: "Mobile number", identity: true },
+  email: { path: "basic.email", label: "Email", identity: true },
+  gender: { path: "basic.gender", label: "Gender", identity: true },
 };
+
+/** Fields members change themselves on their Profile page: the reply tells them how. */
+const SELF_EDIT = { qualification: "education", height: "height", occupation: "job", maritalStatus: "marital status", photo: "photos" };
 
 /** Checks and converts one requested value; returns null when it isn't safe to apply. */
 export const cleanChange = (field, value) => {
@@ -710,55 +719,114 @@ export const cleanChange = (field, value) => {
     return d && ageInYears(d) >= 18 && ageInYears(d) <= 100 ? d : null;
   }
   if (field === "fullName") return v.length >= 2 && v.length <= 60 && !/[0-9@<>]/.test(v) ? v : null;
+  if (field === "mobile") {
+    const m = v.replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, "");
+    return MOBILE_RE.test(m) ? m : null;
+  }
+  if (field === "email") {
+    const e = normalizeEmail(v);
+    return EMAIL_RE.test(e) ? e : null;
+  }
+  if (field === "gender") return /^(male|man|boy|groom|m)$/i.test(v) ? "Male" : /^(female|woman|girl|bride|f)$/i.test(v) ? "Female" : null;
   return v.length <= 60 && !/[<>@]/.test(v) ? v : null;
 };
 
 const showValue = (field, value) =>
   value instanceof Date || field === "dob" ? new Date(value).toISOString().slice(0, 10) : String(value ?? "–");
 
+/** Another account already uses this mobile or email. */
+const takenByOther = async (field, value, userId) =>
+  ["mobile", "email"].includes(field) && !!(await User.exists({ [AUTO_FIELDS[field].path]: value, _id: { $ne: userId } }));
+
 const handleProfileChange = async (config, doc, mail, t, ref, who, delay) => {
   // Same identity rule as verification: the sender owns the account, or the mail's mobile + email match it.
   const email = String(t.email || "").toLowerCase().trim();
   const mobile = normalizeMobile(t.mobile);
-  let user = await User.findOne({ "basic.email": mail.from.email });
+  const sender = String(mail.from.email || "").toLowerCase();
+  let user = await User.findOne({ "basic.email": sender });
   if (!user && mobile.length === 10) {
     const byMobile = await User.findOne({ "basic.mobile": { $regex: `${mobile}$` } });
-    if (byMobile && [mail.from.email, email].includes(String(byMobile.basic.email).toLowerCase())) user = byMobile;
+    if (byMobile && [sender, email].includes(String(byMobile.basic.email).toLowerCase())) user = byMobile;
   }
   const requested = t.changes ?? [];
   if (!user) {
+    // Nothing to decide yet: ask for the details (owner, 29 Nov 2026). The owner hears only if they write 3+ times.
     doc.needsTeam = true;
     await propose("support", {
       type: "support.reply",
-      status: "needs_you",
-      title: `Profile change from ${who}: can't match the account`,
-      reason: `${t.summary} Requested: ${requested.map((c) => `${c.field} → ${c.value}`).join(", ") || "unclear"}.`,
-      effect: "Waits for you. Ask for the registered mobile and email, or change it by hand in Members.",
-      payload: { to: mail.from.email, subject: mail.subject, inReplyTo: mail.messageId, draft: await draftReply(config, mail, "Ask them to reply with the mobile number and email they registered with, so we can update their profile.") },
+      title: `Reply to ${who}: which account?`,
+      reason: `${t.summary} Requested: ${requested.map((c) => `${c.field} → ${c.value}`).join(", ") || "unclear"}. No account matches their email and mobile, so the reply asks for the registered mobile and email.`,
+      effect: `Sends the drafted reply in ${t.language}. Nothing on any profile changes.`,
+      payload: { to: mail.from.email, subject: mail.subject, inReplyTo: mail.messageId, draft: await draftReply(config, mail, "Ask them to reply from the email they registered with, and to give the mobile number they registered with, so we can find their account and make the change.") },
       ref,
+      runAt: hoursFromNow(delay),
     });
     return;
   }
   doc.matchedUser = user._id;
+  const ownEmail = sender === String(user.basic.email).toLowerCase();
   const auto = [];
   const manual = [];
+  const selfEdit = [];
+  const taken = [];
+  const notOwn = [];
   for (const c of requested) {
-    const value = cleanChange(c.field, c.value);
-    if (value != null) {
-      auto.push({ field: c.field, path: AUTO_FIELDS[c.field].path, label: AUTO_FIELDS[c.field].label, value: showValue(c.field, value), from: showValue(c.field, user.get(AUTO_FIELDS[c.field].path)) });
-    } else {
-      manual.push(c);
+    const def = AUTO_FIELDS[c.field];
+    if (SELF_EDIT[c.field]) {
+      selfEdit.push(SELF_EDIT[c.field]);
+      continue;
     }
+    const value = cleanChange(c.field, c.value);
+    if (value == null) {
+      manual.push(c);
+      continue;
+    }
+    if (def.identity && !ownEmail) {
+      notOwn.push(def.label.toLowerCase());
+      continue;
+    }
+    if (await takenByOther(c.field, value, user._id)) {
+      taken.push(`${def.label.toLowerCase()} ${showValue(c.field, value)}`);
+      continue;
+    }
+    const from = showValue(c.field, user.get(def.path));
+    if (from === showValue(c.field, value)) continue;
+    auto.push({ field: c.field, path: def.path, label: def.label, value: showValue(c.field, value), from });
   }
   const member = `${user.basic.fullName} (${user.basic.uniqueId ?? user.basic.email})`;
+  const genderChange = auto.find((a) => a.field === "gender");
+  const emailChange = auto.find((a) => a.field === "email");
+  const say = [
+    auto.length ? `Confirm we have updated their profile: ${auto.map((a) => `${a.label} is now ${a.value}`).join("; ")}.` : "",
+    emailChange ? ` From now on they log in with ${emailChange.value} (same password).` : "",
+    genderChange ? ` Their matches now show ${genderChange.value === "Male" ? "brides" : "grooms"}.` : "",
+    selfEdit.length ? ` They can change their ${selfEdit.join(", ")} themselves: log in, open Profile (top menu), edit it and press "Save profile".` : "",
+    notOwn.length ? ` For safety we change the ${notOwn.join(" and ")} only when the request comes from the email registered on the account: ask them to send the same request from that email.` : "",
+    taken.length ? ` The ${taken.join(" and ")} is already used by another account, so we couldn't use it: ask them to check it, or give another one.` : "",
+    manual.length && auto.length ? " Say the other change they asked for will be updated shortly." : "",
+  ].join("").trim();
+  const reasonBits = `${notOwn.length ? ` Not sent from the registered email (${user.basic.email}), so ${notOwn.join(" and ")} isn't changed.` : ""}${taken.length ? ` Already used by another account: ${taken.join(", ")}.` : ""}${selfEdit.length ? ` Told how to change ${selfEdit.join(", ")} themselves.` : ""}`;
   if (auto.length) {
-    doc.draft = await draftReply(config, mail, `Confirm we have updated their profile: ${auto.map((a) => `${a.label} is now ${a.value}`).join("; ")}.${manual.length ? " Say the other change they asked for will be updated shortly." : ""}`);
+    doc.draft = await draftReply(config, mail, say);
     await propose("support", {
       type: "support.profile_change",
       title: `Update ${member}: ${auto.map((a) => `${a.label} → ${a.value}`).join(", ")}`,
-      reason: `${t.summary} Sent from the account's own email${mail.from.email === user.basic.email ? "" : " details (mobile + email match)"}.`,
-      effect: `Changes ${auto.map((a) => `${a.label} ${a.from} → ${a.value}`).join("; ")} and replies in ${t.language}. Undo restores the old values.`,
-      payload: { userId: String(user._id), changes: auto, to: mail.from.email, subject: mail.subject, inReplyTo: mail.messageId, draft: doc.draft },
+      reason: `${t.summary} Sent from the account's own email${ownEmail ? "" : " details (mobile + email match)"}.${reasonBits}`,
+      effect: `Changes ${auto.map((a) => `${a.label} ${a.from} → ${a.value}`).join("; ")} and replies in ${t.language}${emailChange ? " (to the old and the new email)" : ""}. Undo restores the old values.`,
+      payload: { userId: String(user._id), changes: auto, to: mail.from.email, subject: mail.subject, inReplyTo: mail.messageId, draft: doc.draft, ...(emailChange ? { alsoTo: emailChange.value } : {}) },
+      ref,
+      runAt: hoursFromNow(delay),
+    });
+  } else if (say && !manual.length) {
+    // Nothing to change here, but the reply settles it: how to do it themselves, or what we need first.
+    doc.draft = await draftReply(config, mail, say);
+    if (notOwn.length || taken.length) doc.needsTeam = true;
+    await propose("support", {
+      type: "support.reply",
+      title: `Reply to ${who}: profile change`,
+      reason: `${t.summary}${reasonBits}`,
+      effect: `Sends the drafted reply in ${t.language}. Nothing on the profile changes.`,
+      payload: { to: mail.from.email, subject: mail.subject, inReplyTo: mail.messageId, draft: doc.draft },
       ref,
       runAt: hoursFromNow(delay),
     });
@@ -769,13 +837,13 @@ const handleProfileChange = async (config, doc, mail, t, ref, who, delay) => {
       type: "support.reply",
       status: "needs_you",
       title: `Profile change for ${member} needs you`,
-      reason: `${t.summary} Change by hand in Members: ${manual.map((c) => `${c.field} → ${c.value}`).join(", ") || "request unclear"}. These fields use fixed choices on the site or identify the member, so the agent doesn't change them.`,
+      reason: `${t.summary} Change by hand in Members: ${manual.map((c) => `${c.field} → ${c.value}`).join(", ") || "request unclear"}.${reasonBits} The agent doesn't change these fields (fixed choices, or the value wasn't clear).`,
       effect: "Waits for you. After changing it in Members, approve to send the reply.",
       payload: {
         to: mail.from.email,
         subject: mail.subject,
         inReplyTo: mail.messageId,
-        draft: await draftReply(config, mail, `Confirm we have updated their profile as asked (${manual.map((c) => `${c.field}: ${c.value}`).join("; ") || "their request"}).`),
+        draft: await draftReply(config, mail, `Confirm we have updated their profile as asked (${manual.map((c) => `${c.field}: ${c.value}`).join("; ") || "their request"}).${!auto.length && say ? ` Also: ${say}` : ""}`),
       },
       ref: { kind: "mail-manual", id: String(doc._id) },
     });
@@ -800,11 +868,16 @@ handle("support.profile_change", async (action) => {
   for (const c of action.payload.changes) {
     const value = cleanChange(c.field, c.value);
     if (value == null) throw new Error(`${c.label} "${c.value}" isn't a valid value`);
+    if (await takenByOther(c.field, value, user._id)) throw new Error(`${c.label} ${c.value} is already used by another account`);
     previous.push({ path: c.path, value: user.get(c.path) ?? null });
     user.set(c.path, value);
   }
   await user.save();
   await sendDraft(action);
+  // An email change: the new address gets the same confirmation.
+  if (action.payload.alsoTo) {
+    await sendMail({ to: action.payload.alsoTo, subject: action.payload.subject, text: action.payload.draft }).catch((err) => console.error("[ops] profile change copy", err.message));
+  }
   return { userId: String(user._id), previous };
 });
 
