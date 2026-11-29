@@ -2263,14 +2263,13 @@ describe("no top limit: the ceiling raises itself (owner, 28 Nov 2026)", () => {
     expect(await raiseCeiling({ config, settings: config.ads, totalBudget: 17000, calib: 1.2, yesterday })).toBeNull();
   });
 
-  it("doesn't raise it far from the ceiling, below the target return, or when switched off", async () => {
+  it("doesn't raise it far from the ceiling or below the target return; there's no off switch any more", async () => {
     const { raiseCeiling } = await import("../src/ops/ads.js");
     const { getConfig } = await import("../src/ops/models.js");
     await OpsConfig.updateOne({ _id: "ops" }, { $set: { "limits.maxDailySpend": 14000, "ads.ceilingRaisedAt": null } }, { upsert: true });
     const config = await getConfig();
     await seed(10000, 50);
     expect(await raiseCeiling({ config, settings: config.ads, totalBudget: 8000, calib: 1.2, yesterday })).toBeNull();
-    expect(await raiseCeiling({ config, settings: { ...config.ads, autoCeiling: false }, totalBudget: 13500, calib: 1.2, yesterday })).toBeNull();
     await seed(10000, 30); // 1.03x
     expect(await raiseCeiling({ config, settings: config.ads, totalBudget: 13500, calib: 1.2, yesterday })).toBeNull();
   });

@@ -382,7 +382,7 @@ const checkAttribution = async (today) => {
  * 14 days, with a WhatsApp. Raises themselves stay +10–15% and +25% a week.
  */
 export const raiseCeiling = async ({ config, settings, totalBudget, calib, yesterday, now = Date.now() }) => {
-  if (settings.autoCeiling === false) return null;
+  // Always on (owner, 29 Nov 2026): the agent raises it on the numbers; the old Settings switch is gone.
   const ceiling = Number(config.limits.maxDailySpend) || 0;
   if (!ceiling || totalBudget < 0.9 * ceiling) return null;
   if (settings.ceilingRaisedAt && now - new Date(settings.ceilingRaisedAt).getTime() < 14 * DAY) return null;

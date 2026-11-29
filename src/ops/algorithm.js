@@ -39,7 +39,7 @@ export const ownerRules = (config) => {
     "One campaign per language, with Parents and Young as its ad sets; no NRI, outside-state or new-language ad sets unless you ask.",
     "The Women safety campaign stays paused.",
     "Campaigns that work don't get changes that restart Meta's learning.",
-    `Daily budget ceiling: ${inr(config.limits?.maxDailySpend)}, no top limit${ads.autoCeiling !== false ? ": it raises itself by 25% when budgets reach 90% of it and the account earns its target return" : ""}.`,
+    `Daily budget ceiling: ${inr(config.limits?.maxDailySpend)}, no top limit: it raises itself by 25% when budgets reach 90% of it and the account earns its target return.`,
     "Everything else (raises, cuts, moves, limits, the losing line) is the agent's to decide and tune.",
   ];
 };
