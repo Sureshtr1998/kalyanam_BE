@@ -2339,6 +2339,17 @@ describe("ramp-up languages are managed by the agent", () => {
   });
 });
 
+describe("reply formatting", () => {
+  it("turns a one-block reply into a proper email and leaves a formatted one alone", async () => {
+    const { tidyReply } = await import("../src/ops/support.js");
+    const t = tidyReply("Thank you for writing. We are new. Visit https://www.seetharamakalyana.in/pricing for prices. Give us a chance. Team Seetha Rama Kalyana");
+    expect(t).toBe("Dear Member,\n\nThank you for writing. We are new.\n\nVisit https://www.seetharamakalyana.in/pricing for prices. Give us a chance.\n\nWarm regards,\nTeam Seetha Rama Kalyana");
+    const ok = "Dear Ravi,\n\nThanks.\n\nWarm regards,\nTeam Seetha Rama Kalyana";
+    expect(tidyReply(ok)).toBe(ok);
+    expect(tidyReply("ನಮಸ್ಕಾರ, ಧನ್ಯವಾದಗಳು. Team Seetha Rama Kalyana")).toBe("ನಮಸ್ಕಾರ,\n\nಧನ್ಯವಾದಗಳು.\n\nWarm regards,\nTeam Seetha Rama Kalyana");
+  });
+});
+
 describe("SEO search demand", () => {
   it("ranks Google's suggestions by how strongly and how often they're suggested, skips seed echoes, and never throws", async () => {
     const { fetchSearchDemand } = await import("../src/ops/seo.js");

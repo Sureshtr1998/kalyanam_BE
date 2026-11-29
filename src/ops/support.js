@@ -214,7 +214,7 @@ How to reply:
 - Copy names of people, places and things exactly as they wrote them; if you can't read one, leave it out.
 - If they are unhappy (few or no profiles, wanting a refund, or any criticism), don't argue and don't just apologise: win them over (owner, 29 Nov 2026). Thank them for the honest feedback, then explain warmly: the paid one-year membership only starts on 1 March 2027 and everyone who joins before then is covered until 29 February 2028, so the months until then are free extra time and nothing is lost by waiting; we are a new site and every member is a paid, registered family who is serious about marriage; we have actively started marketing and are partnering with marriage brokers, so many more families are joining every day and we expect far more profiles by March 2027; we email them whenever someone sends them an interest or accepts theirs. Kindly ask them to give us a chance until March to grow with them. Still answer their actual problem, and never promise a refund, a number of profiles or anything not written above.
 Write the reply in exactly the language and script given. Be warm, short (under 120 words; up to 170 when winning over an unhappy member) and specific.
-Sign off as "Team Seetha Rama Kalyana". Output only the reply body, no subject line.`;
+Format it as a proper email (plain text, no markdown): a greeting on its own line ("Dear <their name>," when known, else "Dear Member,"), then short paragraphs of 1–3 sentences with a blank line between them, then "Warm regards," and "Team Seetha Rama Kalyana" on their own lines. Output only the reply body, no subject line.`;
 
 /** What the agent can see about the sender's account (never passwords). */
 const accountFacts = async (email) => {
@@ -230,8 +230,45 @@ const accountFacts = async (email) => {
   ].filter(Boolean).join(" ");
 };
 
-const draftReply = (config, mail, instruction, tier = "sort") =>
-  ask({
+const SIGN_OFF = "Team Seetha Rama Kalyana";
+
+/**
+ * Makes sure a reply reads as a proper email even when the model wrote one
+ * block of text (owner, 29 Nov 2026): greeting, sign-off and short paragraphs
+ * on their own lines. A reply that already has paragraphs is left as written.
+ * @param {string} text
+ */
+/** "Dear Ravi," "Hello," "ನಮಸ್ಕಾರ," "नमस्ते जी," "வணக்கம்," "నమస్కారం," at the very start. */
+const GREETING = /^((?:dear|hello|hi|namaste|namaskara|ನಮಸ್ಕಾರ|ನಮಸ್ತೆ|ಪ್ರಿಯ|नमस्ते|नमस्कार|प्रिय|வணக்கம்|அன்புள்ள|నమస్కారం|నమస్తే|ప్రియమైన)(?=[\s,!])[^,!\n.]{0,40}[,!])\s*/i;
+
+export const tidyReply = (text) => {
+  let t = String(text ?? "").replace(/\r\n/g, "\n").trim();
+  if (!t) return t;
+  // Sign-off, wherever it ended up, goes to the end on its own lines.
+  const signed = t.includes(SIGN_OFF);
+  t = t.replace(/\s*(warm regards,?|regards,?|best regards,?|thank you,?)?\s*Team Seetha Rama Kalyana\.?\s*$/i, "").trim();
+  // A greeting stuck to the first sentence moves to its own line.
+  const m = t.match(GREETING);
+  let head = "";
+  if (m) {
+    head = `${m[1].trim()}\n\n`;
+    t = t.slice(m[0].length).trim();
+    t = t.charAt(0).toUpperCase() + t.slice(1);
+  } else if (/^[\x00-\x7F]/.test(t)) {
+    head = "Dear Member,\n\n";
+  }
+  if (!/\n\s*\n/.test(t)) {
+    // A sentence ends at . ! ? or the Devanagari danda followed by a space, so links stay whole; two make a paragraph.
+    const sentences = t.replace(/\s*\n\s*/g, " ").split(/(?<=[.!?।]["')]*)\s+/).map((x) => x.trim()).filter(Boolean);
+    const paras = [];
+    for (let i = 0; i < sentences.length; i += 2) paras.push(sentences.slice(i, i + 2).join(" "));
+    t = paras.join("\n\n");
+  }
+  return `${head}${t}\n\n${signed || /^[\x00-\x7F]/.test(t) ? "Warm regards,\n" : ""}${SIGN_OFF}`;
+};
+
+const draftReply = async (config, mail, instruction, tier = "sort") =>
+  tidyReply(await ask({
     task: "support.reply",
     tier,
     system: replySystem(config.brief),
@@ -241,7 +278,7 @@ Their mail (subject "${mail.subject}"):
 
 What to say: ${instruction}`,
     maxTokens: 600,
-  });
+  }));
 
 const ANSWER_SCHEMA = {
   type: "object",
@@ -272,8 +309,8 @@ What to say: Solve what they asked. If you can't tell what they mean, ask for a 
     schema: ANSWER_SCHEMA,
     maxTokens: 700,
   });
-  if (typeof out === "string") return { reply: out, answered: true };
-  return { reply: String(out?.reply ?? ""), answered: out?.needsOwner !== true };
+  if (typeof out === "string") return { reply: tidyReply(out), answered: true };
+  return { reply: tidyReply(String(out?.reply ?? "")), answered: out?.needsOwner !== true };
 };
 
 /** Old drafts that pass the problem to a "team" instead of solving it. */
@@ -355,7 +392,7 @@ Output only the email body, no subject line.`,
   });
   const body = String(out || "").trim();
   if (!body) throw new Error("Couldn't format the mail; try again");
-  return body.slice(0, 5000);
+  return tidyReply(body.slice(0, 5000));
 };
 
 /**
@@ -377,6 +414,21 @@ export const redraftPassedReplies = async ({ all = false } = {}) => {
     a.reason = answered ? m.summary || a.reason : `${m.summary ?? ""} Not clear enough to solve yet, so the reply asks them for details.`.trim();
     await a.save();
     await OpsMail.updateOne({ _id: m._id }, { $set: { draft: reply, needsTeam: !answered } });
+    n += 1;
+  }
+  return n;
+};
+
+/** Once: waiting drafts written as one block get a greeting, paragraphs and the sign-off (same words). */
+export const tidyWaitingDrafts = async () => {
+  const cards = await OpsAction.find({ module: "support", status: { $in: ["scheduled", "needs_you", "shadow"] }, "payload.draft": { $type: "string" } });
+  let n = 0;
+  for (const a of cards) {
+    const tidy = tidyReply(a.payload.draft);
+    if (!tidy || tidy === a.payload.draft) continue;
+    a.payload = { ...a.payload, draft: tidy };
+    a.markModified("payload");
+    await a.save();
     n += 1;
   }
   return n;
@@ -853,7 +905,8 @@ const handleProfileChange = async (config, doc, mail, t, ref, who, delay) => {
 const sendDraft = async (action) => {
   const p = action.payload;
   if (!p.draft?.trim()) throw new Error("The reply is empty");
-  const r = await sendMail({ to: p.to, subject: p.subject, text: p.draft, inReplyTo: p.inReplyTo });
+  // Every reply leaves as a proper email, even a draft edited by hand into one block (owner, 29 Nov 2026).
+  const r = await sendMail({ to: p.to, subject: p.subject, text: tidyReply(p.draft), inReplyTo: p.inReplyTo });
   if (action.ref?.id) await OpsMail.updateOne({ _id: action.ref.id }, { status: "replied" });
   return r;
 };
@@ -876,7 +929,7 @@ handle("support.profile_change", async (action) => {
   await sendDraft(action);
   // An email change: the new address gets the same confirmation.
   if (action.payload.alsoTo) {
-    await sendMail({ to: action.payload.alsoTo, subject: action.payload.subject, text: action.payload.draft }).catch((err) => console.error("[ops] profile change copy", err.message));
+    await sendMail({ to: action.payload.alsoTo, subject: action.payload.subject, text: tidyReply(action.payload.draft) }).catch((err) => console.error("[ops] profile change copy", err.message));
   }
   return { userId: String(user._id), previous };
 });

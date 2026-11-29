@@ -4,7 +4,7 @@ import { metaConfigured, pageConfigured, resolvePage, igConfigured } from "./met
 import { mailConfigured } from "./mail.js";
 import { claudeConfigured } from "./claude.js";
 import { runAdsCycle } from "./ads.js";
-import { redraftPassedReplies, refreshOpenRefunds, runSupportCycle } from "./support.js";
+import { redraftPassedReplies, tidyWaitingDrafts, refreshOpenRefunds, runSupportCycle } from "./support.js";
 import { runReminders } from "./reminders.js";
 import { setRampBases } from "./ads.js";
 import { runAlgorithmCycle, startAlgorithm } from "./algorithm.js";
@@ -296,6 +296,12 @@ const runTick = async ({ config, t, done, deadline, source }) => {
     await redraftPassedReplies({ all: true })
       .then((n) => OpsConfig.updateOne({ _id: "ops" }, { $set: { "migrations.winOverBrokers20261129": new Date(), "migrations.winOverBrokersCount": n } }))
       .catch((err) => console.error("[ops] win-over redraft", err.message));
+  }
+  // Once: waiting drafts written as one block get proper email formatting (owner, 29 Nov 2026).
+  if (!config.migrations?.tidyDrafts20261129) {
+    await tidyWaitingDrafts()
+      .then((n) => OpsConfig.updateOne({ _id: "ops" }, { $set: { "migrations.tidyDrafts20261129": new Date(), "migrations.tidyDraftsCount": n } }))
+      .catch((err) => console.error("[ops] tidy drafts", err.message));
   }
   // Once: MSG91 auto-recharge refills below ₹100 (owner, 28 Nov 2026), so the old ₹500 alert line goes.
   if (!config.migrations?.msg91Recharge20261128) {
