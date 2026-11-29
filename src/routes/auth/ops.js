@@ -24,6 +24,7 @@ import { verifyRenderToken } from "../../ops/renderToken.js";
 import { fetchScheduledPosts, resolvePage } from "../../ops/meta.js";
 import { createRequest, deploy, devConfigured, followUp, listRequests } from "../../ops/dev.js";
 import { claudeConfigured, inrRate, spendSummary } from "../../ops/claude.js";
+import { chatAnswer } from "../../ops/chat.js";
 import { igConfigured, metaConfigured, metaErrorText, pageConfigured, fetchAccount } from "../../ops/meta.js";
 import { mailConfigured, testMailLogin } from "../../ops/mail.js";
 import { seoConfigured } from "../../ops/seo.js";
@@ -867,6 +868,12 @@ router.post(
     }
     return res.status(404).json({ msg: "Unknown test" });
   })
+);
+
+/** The Agent tab's Ask chat: explains Meta ads, the app and the agent; never changes anything. */
+router.post(
+  "/manage/ops/chat",
+  wrap(async (req, res) => res.json(await chatAnswer({ messages: req.body?.messages })))
 );
 
 /** Runs the agent once now (the "Run now" button next to the automation status). Vercel Cron runs it every 15 minutes. */

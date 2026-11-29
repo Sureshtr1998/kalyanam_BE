@@ -14,7 +14,7 @@ import { REVENUE_TYPE } from "./manage.js";
 import { accountId, graphGet } from "./adSpend.js";
 
 /*
- * Profit & loss for the admin Settings tab, month by month over an Indian
+ * Profit & loss for the admin Business tab, month by month over an Indian
  * financial year (April–March, IST).
  *
  *  Income   member payments (by type) and partner fees, from our database.

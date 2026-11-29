@@ -52,9 +52,10 @@ const costOf = (tier, usage) => {
  * Asks Claude and returns parsed JSON matching `schema` (or plain text when
  * no schema is given). The stable `system` text is cached between calls.
  * `images`: [{ mediaType: "image/jpeg", data: <base64> }], shown before the prompt.
- * @param {{ task: string, tier?: string, system: string, prompt: string, schema?: object, maxTokens?: number, images?: Array<{ mediaType: string, data: string }> }} p
+ * `history`: earlier turns of a conversation ([{ role: "user"|"assistant", content }]), sent before `prompt` (the Ask chat).
+ * @param {{ task: string, tier?: string, system: string, prompt: string, schema?: object, maxTokens?: number, images?: Array<{ mediaType: string, data: string }>, history?: Array<{ role: "user"|"assistant", content: string }> }} p
  */
-export const ask = async ({ task, tier = "sort", system, prompt, schema, maxTokens = 2000, images = [] }) => {
+export const ask = async ({ task, tier = "sort", system, prompt, schema, maxTokens = 2000, images = [], history = [] }) => {
   const api = getClient();
   if (!api) throw new ClaudeUnavailable("ANTHROPIC_API_KEY is not set");
 
@@ -71,6 +72,7 @@ export const ask = async ({ task, tier = "sort", system, prompt, schema, maxToke
     system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
     // Images (e.g. the best ads, to see what their cards say) go before the text.
     messages: [
+      ...history.map((m) => ({ role: m.role, content: m.content })),
       {
         role: "user",
         content: images.length
