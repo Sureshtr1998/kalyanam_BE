@@ -2,7 +2,7 @@ import { AdSnapshot, OpsAction, OpsPost, getConfig } from "./models.js";
 import { ask } from "./claude.js";
 import { execute, propose } from "./actions.js";
 import { THEME_NAMES } from "./postDesign.js";
-import { igConfigured } from "./meta.js";
+import { igConfigured, resolvePage } from "./meta.js";
 import { requestRenders } from "./organic.js";
 import { postCode } from "./links.js";
 import { CLAIM_RULES, adsetResults, pickWinners, proposeIdeaCreatives } from "./adsCreative.js";
@@ -142,6 +142,9 @@ const accountShape = async () => {
 export const planIdea = async ({ text, by = "admin", source = "owner" }) => {
   const idea = String(text || "").trim();
   if (idea.length < 8) throw Object.assign(new Error("Describe the idea in a sentence or two"), { status: 400 });
+  // A fresh server instance hasn't found the Page and Instagram account yet; without this a post
+  // from an idea went to Facebook only (30 Nov 2026).
+  await resolvePage().catch(() => {});
   const config = await getConfig();
   await loadOwnerIdeas();
   const shape = await accountShape();

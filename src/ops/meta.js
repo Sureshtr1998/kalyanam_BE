@@ -352,6 +352,10 @@ let pageTokenCache = { token: null, at: 0 };
 /** The Page access token, derived from the system-user token (cached 1 h). */
 export const pageToken = async () => {
   if (pageTokenCache.token && Date.now() - pageTokenCache.at < 3600_000) return pageTokenCache.token;
+  // A fresh server instance (e.g. the Cancel button) hasn't looked the Page up yet (30 Nov 2026 fix:
+  // removing a cancelled post from Facebook failed with "reading 'startsWith'" of a null Page id).
+  if (!PAGE()) await resolvePage();
+  if (!PAGE()) throw new Error(pageCache.error || "No Facebook Page is connected");
   const { access_token } = await graphGet(PAGE(), { fields: "access_token" });
   pageTokenCache = { token: access_token, at: Date.now() };
   return access_token;
