@@ -468,7 +468,6 @@ describe("ad automation", () => {
     expect(a.runAt.getTime()).toBeGreaterThan(Date.now() + 3600000);
 
     await OpsCreative.updateOne({ _id: c._id }, { status: "ready", imageUrl: "https://ik.example.test/ad.jpg", imageFileId: "f_ad" });
-    const realFetch = globalThis.fetch;
     const before = globalThis.fetch;
     globalThis.fetch = vi.fn(async () => new Response(Buffer.from("jpeg-bytes")));
     try {

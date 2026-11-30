@@ -37,7 +37,6 @@ export const resolvePage = async () => {
 
 export const pageConfigured = () => !!process.env.META_ADS_TOKEN && !!PAGE();
 export const igConfigured = () => pageConfigured() && !!IG();
-export const pageLookupError = () => pageCache.error;
 
 export const accountId = () => {
   const raw = String(process.env.META_AD_ACCOUNT_ID || "").trim();
@@ -272,12 +271,6 @@ export const copyAd = async (adId, adsetId) => {
 export const copyAdset = async (adsetId) => {
   const r = await graphPost(`${adsetId}/copies`, { deep_copy: "false", status_option: "PAUSED" });
   return r.copied_adset_id ?? r.ad_object_ids?.[0]?.copied_id;
-};
-
-/** Copies a campaign without its ad sets, paused. Returns the new campaign's id. */
-export const copyCampaign = async (campaignId) => {
-  const r = await graphPost(`${campaignId}/copies`, { deep_copy: "false", status_option: "PAUSED" });
-  return r.copied_campaign_id ?? r.ad_object_ids?.[0]?.copied_id;
 };
 
 /**

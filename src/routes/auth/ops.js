@@ -19,7 +19,7 @@ import { reminderStats, stopReminders } from "../../ops/reminders.js";
 import { algorithmState, runAlgorithmReview, setReviewEvery } from "../../ops/algorithm.js";
 import razorpay from "../../config/razorpay.js";
 import { ALERT_TEMPLATE, ALERT_TEMPLATE_BODY, normalizeWhatsapp, sendWhatsappAlert, whatsappConfigured } from "../../ops/whatsapp.js";
-import { automationStatus, ensureAutomation, tickSource } from "../../ops/automation.js";
+import { automationStatus, tickSource } from "../../ops/automation.js";
 import { verifyRenderToken } from "../../ops/renderToken.js";
 import { fetchScheduledPosts, resolvePage } from "../../ops/meta.js";
 import { createRequest, deploy, devConfigured, followUp, listRequests } from "../../ops/dev.js";

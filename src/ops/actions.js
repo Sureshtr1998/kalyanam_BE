@@ -14,7 +14,6 @@ export const handle = (type, fn) => handlers.set(type, fn);
 
 /** Registers how to reverse a done action (the "Pause / undo" button). */
 export const handleUndo = (type, fn) => undoers.set(type, fn);
-export const canUndo = (type) => undoers.has(type);
 
 /** Thrown by a handler that isn't ready yet: the action is retried later instead of failing. */
 export class Defer extends Error {
