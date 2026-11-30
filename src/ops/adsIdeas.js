@@ -45,7 +45,7 @@ export const IDEAS = {
   },
   support: {
     label: "Help any time, reply within 3 hours",
-    hint: "Mail contactus@seetharamakalyana.in any time, day or night, 7 days a week: every mail gets a reply within 3 hours, in your own language. Real help for families, not a call centre or sales calls. Never promise what the reply will say, a refund, or a phone line.",
+    hint: "Mail contactus@seetharamakalyana.in any time, day or night, 7 days a week: every mail gets a reply within 3 hours, in your own language. Real help for families, not a call centre or sales calls. Never promise what the reply will say, a refund, or a phone line, and never say real people, humans or a team read or answer the mail.",
     match: /support|help\s*desk|customer\s*care|reply\s*within|3\s*(hours|hrs)|24\s*[\/x]\s*7/i,
   },
   brand: { label: "Who we are (brand)", hint: "A matrimony site for families, by language; the basics of what it is.", match: /brand|hero|about|trust/i },

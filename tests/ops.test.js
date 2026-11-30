@@ -791,6 +791,39 @@ describe("plan an idea", () => {
     await OpsPost.deleteMany({});
   });
 
+  it("gives an idea post a tracked link and the time the owner asked for", async () => {
+    const { captionFor } = await import("../src/ops/organic.js");
+    ideaPlan.mockReturnValue({
+      title: "Support post",
+      steps: [
+        { ...empty, kind: "organic_post", date: future(2), summary: "English support post", language: "English", post: { topic: "Support any time", kicker: "Help, any time", headline: "We reply within 3 hours", subline: "Day or night", theme: "cream", caption: "Write to us any time.", cta: "Register today", hashtags: ["SeethaRamaKalyana", "#Matrimony"], idea: "support", time: "11:15" } },
+        { ...empty, kind: "organic_post", date: future(0), summary: "Too soon", language: "English", post: { topic: "Too soon", kicker: "k", headline: "h", subline: "s", theme: "cream", caption: "c", cta: "", hashtags: [], idea: "", time: "00:00" } },
+      ],
+    });
+    const token = tokenFor(await createUser({ rest: { isAdmin: true } }));
+    const res = await api().post("/api/manage/ops/ideas").set("x-auth-token", token).send({ text: "A support post at 11:15" });
+    expect(res.status).toBe(200);
+    const post = await OpsPost.findOne({ topic: "Support any time" });
+    const ist = new Date(post.publishAt.getTime() + 5.5 * 3600000);
+    expect([ist.getUTCHours(), ist.getUTCMinutes()]).toEqual([11, 15]);
+    // Tracked like the weekly posts, apart from that day's evening post.
+    expect(post.code).toBe(`en${String(ist.getUTCMonth() + 1).padStart(2, "0")}${String(ist.getUTCDate()).padStart(2, "0")}i`);
+    expect(post.idea).toBe("support");
+    const fb = captionFor(post, "facebook");
+    expect(fb).toContain(`?p=f${post.code}`);
+    expect(fb.startsWith("Write to us any time.\n\nRegister today: https:")).toBe(true);
+    // A time too soon to draw and schedule moves to the next day.
+    const soon = await OpsPost.findOne({ topic: "Too soon" });
+    expect(soon.publishAt.getTime()).toBeGreaterThan(Date.now() + 30 * 60000);
+    expect(soon.code).toBeUndefined();
+  });
+
+  it("never lets posts or ads claim people read every mail", async () => {
+    const { CLAIM_RULES } = await import("../src/ops/adsCreative.js");
+    expect(CLAIM_RULES).toMatch(/reply within 3 hours/);
+    expect(CLAIM_RULES).toMatch(/real people, humans, a team or staff read or answer every mail/);
+  });
+
   it("turns an idea into scheduled steps and flags what it can't do", async () => {
     ideaPlan.mockReturnValue({
       title: "Diwali push",

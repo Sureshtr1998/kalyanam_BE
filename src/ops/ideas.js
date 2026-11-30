@@ -4,6 +4,7 @@ import { execute, propose } from "./actions.js";
 import { THEME_NAMES } from "./postDesign.js";
 import { igConfigured } from "./meta.js";
 import { requestRenders } from "./organic.js";
+import { postCode } from "./links.js";
 import { CLAIM_RULES, adsetResults, pickWinners, proposeIdeaCreatives } from "./adsCreative.js";
 import { proposeIdeaAdset } from "./adsGrowth.js";
 import { RULES, batchGate, languageOf } from "./adsEngine.js";
@@ -35,15 +36,19 @@ const STEP = {
     post: {
       type: "object",
       additionalProperties: false,
-      required: ["topic", "kicker", "headline", "subline", "theme", "caption"],
+      required: ["topic", "kicker", "headline", "subline", "theme", "caption", "cta", "hashtags", "idea", "time"],
       description: "organic_post only (empty strings otherwise)",
       properties: {
         topic: { type: "string" },
+        time: { type: "string", description: "HH:MM (IST, 24-hour) only if the owner asked for a time; empty for the usual 7:30 pm" },
+        idea: { type: "string", enum: [...IDEA_KEYS, ""], description: "Key of the idea the post carries, so its sign-ups are learned; empty if none fits" },
+        cta: { type: "string", description: "Call to action before the tracked link, in the language, max 4 words (e.g. 'Register today')" },
+        hashtags: { type: "array", items: { type: "string" }, description: "3–8 hashtags without the #" },
         kicker: { type: "string", description: "2–4 words on the image, in the language's script" },
         headline: { type: "string", description: "Max 9 words, in the language's script" },
         subline: { type: "string", description: "Max 12 words, same language" },
         theme: { type: "string", enum: [...THEME_NAMES, ""] },
-        caption: { type: "string", description: "Under 120 words, same script, 3–6 hashtags, ends with seetharamakalyana.in" },
+        caption: { type: "string", description: "Under 120 words, same script, no link and no hashtags (the tracked link and hashtags are added after it)" },
       },
     },
     ad: {
@@ -205,13 +210,20 @@ Days already with an organic post: ${[...new Set(upcoming.map((p) => ist(p.publi
     try {
       if (s.kind === "organic_post") {
         if (config.modes.organic === "off") throw new Error("Organic posts are switched off");
-        let publishAt = atIst(date, 19, 30);
-        if (publishAt < new Date(Date.now() + 2 * 3600000)) publishAt = atIst(ist(new Date(Date.now() + 86400000)).toISOString().slice(0, 10), 19, 30);
+        // 7:30 pm, or the time the owner asked for (owner, 30 Nov 2026). It needs 30 min to be drawn and
+        // scheduled (Facebook takes posts 10+ min ahead); too soon moves it to the next day.
+        const [hh, mm] = /^([01]?\d|2[0-3]):([0-5]\d)$/.test(s.post.time || "") ? s.post.time.split(":").map(Number) : [19, 30];
+        let publishAt = atIst(date, hh, mm);
+        if (publishAt < new Date(Date.now() + 30 * 60000)) publishAt = atIst(ist(new Date(Date.now() + 86400000)).toISOString().slice(0, 10), hh, mm);
+        const language = s.language || "English";
         const post = await OpsPost.create({
           publishAt,
-          language: s.language || "English",
+          language,
           topic: s.post.topic || s.summary,
           caption: s.post.caption,
+          // A tracked link like the weekly posts (`i` keeps it apart from that day's evening post), so its sign-ups count.
+          ...(s.post.cta ? { cta: s.post.cta, hashtags: (s.post.hashtags ?? []).slice(0, 8), code: `${postCode(language, publishAt)}i` } : {}),
+          ...(IDEA_KEYS.includes(s.post.idea) ? { idea: s.post.idea } : {}),
           design: { kicker: s.post.kicker, headline: s.post.headline || s.summary, subline: s.post.subline, theme: s.post.theme || "saffron" },
           platforms: igConfigured() ? ["facebook", "instagram"] : ["facebook"],
           status: "design",
