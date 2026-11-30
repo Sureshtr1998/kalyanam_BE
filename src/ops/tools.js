@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
-import { AdSnapshot, OpsAction, getConfig } from "./models.js";
-import { monthSpendUsd } from "./claude.js";
+import { AdSnapshot, OpsAction, OpsUsage, getConfig } from "./models.js";
+import { inrRate, monthSpendUsd } from "./claude.js";
 import { notice } from "./actions.js";
 import razorpay from "../config/razorpay.js";
 
@@ -23,7 +23,7 @@ export const TOOLS = [
   { id: "msg91", name: "MSG91", purpose: "WhatsApp OTP and all transactional email", metric: "WhatsApp prepaid balance", unit: "₹", source: "auto", lowIsBad: true, defaultLimit: MSG91_AUTO_RECHARGE_BELOW, hint: "Auto-recharge refills it from the MSG91 wallet whenever it drops below ₹100, so it only stays below that when the wallet is empty. Read daily, and every WhatsApp and email send is watched: a refusal for balance or billing reaches your WhatsApp and email at once." },
   { id: "razorpay", name: "Razorpay", purpose: "Payments", metric: "Fees this month", unit: "₹", source: "auto", hint: "Razorpay's fee incl. GST on this month's captured payments (IST), read daily." },
   { id: "openai", name: "OpenAI (gpt-4.1)", purpose: "Astrology insights", metric: "Spend this month", unit: "$", source: "manual" },
-  { id: "claude", name: "Claude API", purpose: "This Ops agent", metric: "Spend this month", unit: "$", source: "auto" },
+  { id: "claude", name: "Claude API", purpose: "This Ops agent", metric: "Spend this month", unit: "₹", source: "auto" },
   { id: "freeastro", name: "FreeAstrologyAPI", purpose: "Astrology charts", metric: "Calls this month", unit: "calls", source: "manual" },
   { id: "timezonedb", name: "TimezoneDB", purpose: "Time zones for astrology", metric: "Calls per second limit", unit: "calls", source: "manual" },
   { id: "nominatim", name: "OpenStreetMap Nominatim", purpose: "Birthplace lookup (backend)", metric: "Fair use ~1 request/second", unit: "", source: "manual", hint: "Free public service with no guarantee; needs a fallback as traffic grows." },
@@ -152,37 +152,78 @@ const slope = (history) => {
   return den ? num / den : null;
 };
 
+/**
+ * Claude spend this calendar month per task (₹ at today's rate), biggest first,
+ * for the Claude API card (owner, 30 Nov 2026).
+ */
+export const claudeByTask = async (rate, now = new Date()) => {
+  const start = new Date(now);
+  start.setUTCDate(1);
+  start.setUTCHours(0, 0, 0, 0);
+  const rows = await OpsUsage.aggregate([
+    { $match: { at: { $gte: start } } },
+    { $group: { _id: "$task", usd: { $sum: "$usd" }, calls: { $sum: 1 } } },
+    { $sort: { usd: -1 } },
+  ]);
+  return rows.map((r) => ({ task: r._id ?? "other", inr: r.usd * rate, calls: r.calls }));
+};
+
 /** The Tools screen: each tool with usage, limit and the projected date it is reached. */
 export const toolsOverview = async () => {
   const config = await getConfig();
+  // Claude is billed in dollars and stored in dollars; the screen shows rupees.
+  const rate = await inrRate();
+  const byTask = await claudeByTask(rate).catch(() => []);
   return TOOLS.map((t) => {
-    const s = config.tools?.[t.id] ?? {};
-    const limit = s.limit ?? t.defaultLimit ?? (t.id === "claude" ? config.limits.claudeMonthlyUsd : null);
-    const current = s.current ?? null;
-    const perDay = slope(s.history);
-    let hitsLimitOn = null;
-    if (limit && current != null && perDay && !t.lowIsBad && perDay > 0 && current < limit) {
-      hitsLimitOn = new Date(Date.now() + ((limit - current) / perDay) * 86400000).toISOString().slice(0, 10);
-    }
-    const pct = limit && current != null ? Math.round((current / limit) * 100) : null;
-    const status =
-      s.error ? "error" : t.lowIsBad ? (limit && current != null && current < limit ? "upgrade" : "ok") : pct == null ? "unknown" : pct >= 80 ? "upgrade" : pct >= 60 ? "watch" : "ok";
+    const view = toolView(t, config);
+    if (t.id !== "claude") return view;
+    const inr = (v) => (v == null ? null : v * rate);
+    // Live, so the headline always matches the list below it (the daily reading can be a day old).
+    const current = byTask.reduce((sum, r) => sum + r.inr, 0);
+    const limit = inr(view.limit);
+    const pct = limit ? Math.round((current / limit) * 100) : null;
     return {
-      ...t,
-      plan: s.plan ?? "",
-      notes: s.notes ?? "",
-      renewsOn: s.renewsOn ?? null,
-      limit,
+      ...view,
       current,
+      limit,
       pct,
-      perDay,
-      hitsLimitOn,
-      status,
-      error: s.error ?? null,
-      readAt: s.readAt ?? null,
-      history: (s.history ?? []).slice(-30),
+      status: view.error ? "error" : pct == null ? "unknown" : pct >= 80 ? "upgrade" : pct >= 60 ? "watch" : "ok",
+      perDay: inr(view.perDay),
+      history: view.history.map((h) => ({ ...h, value: inr(h.value) })),
+      rate,
+      byTask,
+      hint: `At ₹${rate.toFixed(2)} per dollar (Anthropic bills in dollars).`,
     };
   });
+};
+
+const toolView = (t, config) => {
+  const s = config.tools?.[t.id] ?? {};
+  const limit = s.limit ?? t.defaultLimit ?? (t.id === "claude" ? config.limits.claudeMonthlyUsd : null);
+  const current = s.current ?? null;
+  const perDay = slope(s.history);
+  let hitsLimitOn = null;
+  if (limit && current != null && perDay && !t.lowIsBad && perDay > 0 && current < limit) {
+    hitsLimitOn = new Date(Date.now() + ((limit - current) / perDay) * 86400000).toISOString().slice(0, 10);
+  }
+  const pct = limit && current != null ? Math.round((current / limit) * 100) : null;
+  const status =
+    s.error ? "error" : t.lowIsBad ? (limit && current != null && current < limit ? "upgrade" : "ok") : pct == null ? "unknown" : pct >= 80 ? "upgrade" : pct >= 60 ? "watch" : "ok";
+  return {
+    ...t,
+    plan: s.plan ?? "",
+    notes: s.notes ?? "",
+    renewsOn: s.renewsOn ?? null,
+    limit,
+    current,
+    pct,
+    perDay,
+    hitsLimitOn,
+    status,
+    error: s.error ?? null,
+    readAt: s.readAt ?? null,
+    history: (s.history ?? []).slice(-30),
+  };
 };
 
 /** Saves hand-entered details for one tool. */
@@ -192,6 +233,8 @@ export const updateTool = async (id, fields) => {
   const entry = { ...(config.tools?.[id] ?? {}) };
   for (const k of ["plan", "notes", "renewsOn"]) if (fields[k] !== undefined) entry[k] = String(fields[k]).slice(0, 300);
   if (fields.limit !== undefined) entry.limit = fields.limit === "" || fields.limit == null ? null : Number(fields.limit);
+  // The Claude card is shown in rupees; it is stored in dollars like the bill.
+  if (id === "claude" && entry.limit != null) entry.limit = entry.limit / (await inrRate());
   if (fields.current !== undefined && fields.current !== "") {
     const history = (entry.history ?? []).filter((h) => h.date !== today()).slice(-89);
     history.push({ date: today(), value: Number(fields.current) });

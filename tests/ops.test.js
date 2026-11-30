@@ -130,6 +130,31 @@ describe("Ops API access", () => {
     expect(res.status).toBe(404);
   });
 
+  it("shows the Claude API card in rupees, with this month's cost per task", async () => {
+    const { OpsUsage } = await import("../src/ops/models.js");
+    await OpsUsage.deleteMany({});
+    await OpsUsage.create([
+      { task: "support.reply", model: "claude-haiku-5-5", usd: 0.5 },
+      { task: "support.reply", model: "claude-haiku-5-5", usd: 0.5 },
+      { task: "ads.creatives", model: "claude-opus-5-5", usd: 2 },
+      { task: "ads.creatives", model: "claude-opus-5-5", usd: 3, at: new Date(Date.UTC(2020, 0, 5)) },
+    ]);
+    const admin = await createUser({ rest: { isAdmin: true } });
+    const res = await api().get("/api/manage/ops/tools").set("x-auth-token", tokenFor(admin));
+    const claude = res.body.tools.find((t) => t.id === "claude");
+    expect(claude.unit).toBe("₹");
+    // Rate 88 (mocked); last month's call isn't counted.
+    expect(claude.byTask).toEqual([
+      { task: "ads.creatives", inr: 176, calls: 1 },
+      { task: "support.reply", inr: 88, calls: 2 },
+    ]);
+    // The budget (100 dollars by default) shows as rupees too.
+    expect(claude.limit).toBe(8800);
+    // The headline is this month's live total, the same as the list adds up to.
+    expect(claude.current).toBe(264);
+    expect(claude.pct).toBe(3);
+  });
+
   it("gives admins the overview with safe defaults", async () => {
     const admin = await createUser({ rest: { isAdmin: true } });
     const res = await api().get("/api/manage/ops/overview").set("x-auth-token", tokenFor(admin));
