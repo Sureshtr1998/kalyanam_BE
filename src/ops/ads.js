@@ -1,7 +1,7 @@
 import User from "../models/User.js";
 import Broker from "../models/Broker.js";
 import { AdSnapshot, OpsAction, OpsConfig, getConfig } from "./models.js";
-import { RULES, adDecisions, applyTuning, brakes, calibration, decide, emergencies, isComeback, languageCalibration, languageCoverage, languageOf, tagLanguage } from "./adsEngine.js";
+import { RULES, adDecisions, applyTuning, brakes, calibration, decide, emergencies, isComeback, joinLanguage, languageCalibration, languageCoverage, languageOf, tagLanguage } from "./adsEngine.js";
 import { IDEAS, judgeNewAds } from "./adsIdeas.js";
 import { handle, handleUndo, hoursFromNow, notice, propose } from "./actions.js";
 import {
@@ -81,16 +81,36 @@ const joinsAndEarnings = async (since, tz) => {
   return out;
 };
 
-/** Joins per day per mother tongue ("kannada" → { "2026-11-20": 12 }), the real result of each language campaign. */
+/**
+ * Joins per day per language campaign ("hindi" → { "2026-11-20": 12 }), the
+ * real result of each language: by the ad link's tag when the member came from
+ * an ad, else by mother-tongue group, so a Sindhi family from a Hindi ad counts
+ * for Hindi (joinLanguage).
+ */
 const joinsByLanguage = async (since, tz) => {
   const rows = await User.aggregate([
     { $match: { createdAt: { $gte: new Date(`${since}T00:00:00Z`) } } },
-    { $group: { _id: { d: dayExpr("$createdAt", tz), l: { $toLower: "$basic.motherTongue" } }, n: { $sum: 1 } } },
+    {
+      $group: {
+        _id: {
+          d: dayExpr("$createdAt", tz),
+          t: "$basic.motherTongue",
+          m: "$acquisition.utmMedium",
+          c: "$acquisition.utmContent",
+          g: "$acquisition.utmCampaign",
+        },
+        n: { $sum: 1 },
+      },
+    },
   ]);
   const out = new Map();
   for (const r of rows) {
-    if (!out.has(r._id.l)) out.set(r._id.l, new Map());
-    out.get(r._id.l).set(r._id.d, r.n);
+    const lang = joinLanguage({ motherTongue: r._id.t, acquisition: { utmMedium: r._id.m, utmContent: r._id.c, utmCampaign: r._id.g } });
+    if (!lang) continue;
+    const key = lang.toLowerCase();
+    if (!out.has(key)) out.set(key, new Map());
+    const days = out.get(key);
+    days.set(r._id.d, (days.get(r._id.d) ?? 0) + r.n);
   }
   return out;
 };

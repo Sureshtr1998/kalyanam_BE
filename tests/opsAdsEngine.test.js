@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adDecisions, batchGate, brakes, calibration, classify, decide, emergencies, languageCalibration, languageCoverage, languageOf, tagLanguage, windowStats } from "../src/ops/adsEngine.js";
+import { adDecisions, batchGate, brakes, calibration, classify, decide, emergencies, joinLanguage, TONGUE_GROUPS, languageCalibration, languageCoverage, languageOf, tagLanguage, windowStats } from "../src/ops/adsEngine.js";
 
 const limits = {
   maxDailySpend: 10000,
@@ -435,5 +435,32 @@ describe("ramp-up base: protected, extra money follows the rules (owner, 28 Nov 
     const hi = unit("hi", 2800, { spend: 2800, paid: 3 }, { spend: 2800, paid: 2 }, { rampUp: true, rampBase: 2500 });
     const { decisions } = decide({ units: [hi], limits, settings: {}, now });
     expect(decisions[0]).toMatchObject({ type: "ads.budget", payload: { from: 2800, to: 2500 } });
+  });
+});
+
+describe("joinLanguage: which language campaign a new member counts for", () => {
+  it("counts a member by the ad they came from, whatever their mother tongue", () => {
+    expect(joinLanguage({ motherTongue: "Sindhi", acquisition: { utmMedium: "paid", utmContent: "hi_parents_1" } })).toBe("Hindi");
+    expect(joinLanguage({ motherTongue: "Tamil", acquisition: { utmMedium: "paid_social", utmContent: "kn_young_2" } })).toBe("Kannada");
+  });
+
+  it("falls back to the mother tongue's group without an ad tag", () => {
+    for (const t of ["Marathi", "Gujarati", "Sindhi", "Marwari", "Punjabi", "Bengali"]) expect(joinLanguage({ motherTongue: t })).toBe("Hindi");
+    for (const t of ["Tulu", "Kodava", "Konkani", "Havyaka Kannada"]) expect(joinLanguage({ motherTongue: t })).toBe("Kannada");
+    expect(joinLanguage({ motherTongue: "Sourashtra" })).toBe("Tamil");
+    expect(joinLanguage({ motherTongue: "telugu" })).toBe("Telugu");
+    // An organic code is not an ad: the mother tongue decides.
+    expect(joinLanguage({ motherTongue: "Gujarati", acquisition: { utmMedium: "organic", utmContent: "kn_1130" } })).toBe("Hindi");
+  });
+
+  it("leaves tongues no campaign speaks out", () => {
+    for (const t of ["Malayalam", "English", "Others", "", null]) expect(joinLanguage({ motherTongue: t })).toBeNull();
+  });
+
+  it("only groups real sign-up options", async () => {
+    const { default: options } = await import("../../kalyanam_FE/src/utils/lang.json", { with: { type: "json" } }).catch(() => ({ default: null }));
+    if (!options) return; // the FE repo isn't next to this one
+    const values = new Set(options.map((o) => o.value));
+    expect(Object.values(TONGUE_GROUPS).flat().filter((t) => !values.has(t))).toEqual([]);
   });
 });

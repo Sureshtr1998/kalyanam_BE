@@ -556,6 +556,35 @@ export const tagLanguage = ({ utmContent = "", utmCampaign = "" } = {}) => {
 };
 
 /**
+ * Which ad language a mother tongue most likely came from (owner, 30 Nov 2026:
+ * Marathi, Gujarati, Sindhi… families join from the Hindi ads, Tulu, Kodava,
+ * Konkani… from the Kannada ads). Tongues no campaign speaks (Malayalam,
+ * English, the North-East languages, Others) belong to none.
+ */
+export const TONGUE_GROUPS = {
+  Kannada: ["Kannada", "Havyaka Kannada", "Tulu", "Kodava", "Konkani", "Beary", "Sankethi", "Badaga"],
+  Telugu: ["Telugu"],
+  Tamil: ["Tamil", "Sourashtra"],
+  Hindi: [
+    "Hindi", "Marathi", "Gujarati", "Kutchi", "Sindhi", "Punjabi", "Urdu", "Rajasthani", "Marwari", "Mewari", "Bagri Rajasthani",
+    "Shekhawati", "Dhundhari/Jaipuri", "Harauti", "Wagdi", "Mewati/Ahirwati", "Haryanvi", "Bhojpuri", "Bihari", "Magahi", "Maithili",
+    "Angika", "Awadhi", "Brij", "Kanauji", "Chatisgarhi", "Malvi", "Nimadi", "Khandesi", "Garhwali", "Kumaoni", "Himachali/Pahari",
+    "Dogri", "Kashmiri", "Gujari/Gojari", "Bengali", "Oriya", "Koshali", "Assamese", "Nepali",
+  ],
+};
+const TONGUE_TO_LANG = new Map(Object.entries(TONGUE_GROUPS).flatMap(([lang, tongues]) => tongues.map((t) => [t.toLowerCase(), lang])));
+
+/**
+ * The language campaign a new member counts for in our own joins: the tag on
+ * the ad link they came from when there is one (whatever their mother tongue),
+ * else their mother tongue's group. null when neither says.
+ */
+export const joinLanguage = ({ motherTongue = "", acquisition = {} } = {}) => {
+  const fromAd = /paid/i.test(String(acquisition?.utmMedium || "")) ? tagLanguage(acquisition) : null;
+  return fromAd ?? TONGUE_TO_LANG.get(String(motherTongue || "").trim().toLowerCase()) ?? null;
+};
+
+/**
  * Each language's own real-joins correction from ad-tagged sign-ups: the
  * account's real ad members (Meta's total × the account correction) shared out
  * by each language's share of tagged sign-ups, over its Meta-counted members.
