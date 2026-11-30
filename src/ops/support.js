@@ -320,6 +320,8 @@ export const PASSES_THE_BUCK = /\b(team (will|is going to|shall) (check|look|rev
 
 /** From this many mails, a member the agent couldn't help goes to the owner's WhatsApp. */
 export const REPEAT_ALERT_AT = 3;
+/** The refund mail that comes to the owner (the first two get convincing replies). */
+export const REFUND_OWNER_AT = 3;
 
 /**
  * A member who has written 3+ times (in 30 days, since the owner last acted on
@@ -464,11 +466,21 @@ const partnerAlert = (m, t, doc, broker, who) => {
   });
 };
 
+/**
+ * The promise in the ads (owner, 30 Nov 2026): every mail gets a reply within
+ * this many hours, day or night. Replies wait at most REPLY_DELAY_CAP hours
+ * (read within 15 min + the wait + the next 15-min run stays under 3 h), and
+ * mail that waits for the owner gets a holding reply after HOLD_AFTER_HOURS.
+ */
+export const REPLY_WITHIN_HOURS = 3;
+export const REPLY_DELAY_CAP = 2;
+export const HOLD_AFTER_HOURS = 2;
+
 /** Reads new mail and turns each into actions. Returns how many were read. */
 export const runSupportCycle = async () => {
   const config = await getConfig();
   const mails = await fetchNewMail(config.mailLastUid || 0);
-  const delay = config.limits.supportDelayHours;
+  const delay = Math.min(config.limits.supportDelayHours ?? REPLY_DELAY_CAP, REPLY_DELAY_CAP);
   for (const m of mails) {
     try {
       await handleMail(config, m, delay);
@@ -482,6 +494,66 @@ export const runSupportCycle = async () => {
 };
 
 const WAITING = ["scheduled", "needs_you", "shadow"];
+
+/**
+ * What the holding reply says. "Handling it personally" only once the owner is
+ * involved for real: a refund on its 3rd mail (owner, 30 Nov 2026: never on a
+ * first ask). A refund card before that (paid but no account, charged twice,
+ * already refunded) just confirms the mail arrived.
+ */
+export const holdingInstruction = (card) => {
+  if (card.type === "support.refund" && (card.payload?.refundAsks ?? REFUND_OWNER_AT) < REFUND_OWNER_AT) {
+    return "Thank them and confirm we have received their mail about their payment. Promise nothing else: no refund, no amount, no date, and don't say anyone is handling or reviewing it.";
+  }
+  return card.type === "support.refund"
+    ? "Thank them, confirm we have received their refund request and are handling it personally. Promise nothing else: no refund, no amount, no date."
+    : "Thank them, confirm we have received their mail and are handling it personally. Promise nothing else: no outcome, no date.";
+};
+
+/**
+ * Mail waiting for the owner (refunds, urgent mail, changes made by hand) gets
+ * a short holding reply once it has waited HOLD_AFTER_HOURS, so the 3-hour
+ * promise holds while the real answer still waits for the owner. One per card;
+ * only when support is live. Returns how many were sent.
+ */
+export const sendHoldingReplies = async (now = Date.now()) => {
+  const config = await getConfig();
+  if (config.modes.support !== "live") return 0;
+  const cards = await OpsAction.find({
+    module: "support",
+    status: "needs_you",
+    "payload.to": { $type: "string" },
+    "payload.heldAt": null,
+    "ref.kind": "mail",
+    createdAt: { $lte: new Date(now - HOLD_AFTER_HOURS * 3600000) },
+  }).limit(10);
+  let sent = 0;
+  for (const card of cards) {
+    const mail = await OpsMail.findById(card.ref?.id).lean();
+    if (!mail) continue;
+    // Claim it first, so a second run can't send it twice.
+    const claimed = await OpsAction.updateOne({ _id: card._id, status: "needs_you", "payload.heldAt": null }, { $set: { "payload.heldAt": new Date(now) } });
+    if (!claimed.modifiedCount) continue;
+    try {
+      const text = await draftReply(
+        config,
+        { ...mail, text: mail.text || "", subject: mail.subject || "" },
+        holdingInstruction(card)
+      );
+      await sendMail({ to: card.payload.to, subject: card.payload.subject, text, inReplyTo: card.payload.inReplyTo });
+      await OpsAction.updateOne(
+        { _id: card._id },
+        { $push: { "result.steps": { type: "support.holding", title: "Holding reply sent (the 3-hour promise); the real answer still waits for you", at: new Date(now) } } }
+      );
+      sent++;
+    } catch (err) {
+      // Not sent: free the card so the next run tries again.
+      await OpsAction.updateOne({ _id: card._id }, { $set: { "payload.heldAt": null } }).catch(() => {});
+      console.error("[ops] holding reply", String(card._id), err.message);
+    }
+  }
+  return sent;
+};
 
 /**
  * Once: open refund cards made before one-card-per-member and the Razorpay
@@ -529,6 +601,13 @@ export const refreshOpenRefunds = async () => {
 
 /** What the first reply to a refund request says (owner, 29 Nov 2026). */
 export const REFUND_POLICY_REPLY = `Kindly explain that we can't refund this payment: under our refund policy (https://www.seetharamakalyana.in/refund-policy, include this link) a refund is given only when registration fails but the money is deducted, and all other payments are non-refundable. Ask them to be patient: the paid one-year membership only starts on 1 March 2027, and everyone who joins before then is covered until 29 February 2028, so the months until then are free extra time on top of their year. We are a new site and are onboarding only new, genuine and serious families, so there may not be thousands of profiles yet, but every member is a paid, registered family who is serious about marriage. We have actively started marketing and are partnering with marriage brokers, so many more families are joining every day and we expect far more profiles by March 2027. Kindly ask them to give us a chance until March to grow with them. We email them whenever someone sends them an interest or accepts theirs. Don't promise a refund or say anyone will review it.`;
+
+/**
+ * Their second refund mail (owner, 30 Nov 2026: convince them in the first two
+ * mails; only the third comes to the owner). Warmer, and acknowledges they
+ * wrote before; still no refund, no "handling it personally".
+ */
+export const REFUND_SECOND_REPLY = `This is their second mail asking for a refund. Thank them warmly for writing again and say you understand the disappointment; don't repeat the first reply word for word. Kindly explain again that under our refund policy (https://www.seetharamakalyana.in/refund-policy, include this link) a refund is given only when registration fails but the money is deducted. Then win them over: their paid one-year membership only starts on 1 March 2027 and everyone who joins before then is covered until 29 February 2028, so nothing is lost by waiting and the months until then are free extra time. Many new families join every day as our marketing and broker partnerships grow. Offer one practical tip to get more from the site now (complete the profile and add a clear photo, widen partner preferences a little, send interests to the profiles they like) and say we email them whenever someone sends or accepts an interest. Kindly ask them to give us a chance until March. Don't promise a refund, and don't say anyone will review it or is handling it.`;
 
 /** How many refund mails this sender wrote before this one (30 days, since the owner last acted on their mails). */
 const earlierRefundMails = async (email, exceptId) => {
@@ -715,13 +794,14 @@ const handleMail = async (config, m, delay) => {
     // Paid but the account never came to be (the one case the policy refunds), charged twice, or already refunded: straight to the owner.
     const open = payments.filter((p) => !p.refunded);
     const owed = (!user && open.length > 0) || open.length > 1 || payments.some((p) => p.refunded);
-    if (!asked && !owed) {
-      // First ask (owner, 29 Nov 2026): the policy, kindly, and why waiting costs nothing. No card for the owner yet.
-      doc.draft = await draftReply(config, mail, REFUND_POLICY_REPLY);
+    if (asked < REFUND_OWNER_AT - 1 && !owed) {
+      // First and second ask (owner, 29 + 30 Nov 2026): the policy, kindly, and why waiting costs nothing.
+      // No card for the owner and no "handling it personally" until the third mail.
+      doc.draft = await draftReply(config, mail, asked ? REFUND_SECOND_REPLY : REFUND_POLICY_REPLY);
       await propose("support", {
         type: "support.reply",
-        title: `Reply to ${who}: refund policy`,
-        reason: `${t.summary} First refund request: the reply explains the refund policy and asks them to be patient. If they write again about a refund, it comes to Needs you.${lookup}`,
+        title: `Reply to ${who}: refund policy${asked ? " (2nd ask)" : ""}`,
+        reason: `${t.summary} ${asked ? "Second" : "First"} refund request: the reply explains the refund policy and asks them to give us a chance until March. ${asked ? "If they write a third time" : "Only if they write about a refund 3 times"}, it comes to Needs you.${lookup}`,
         effect: `Sends the drafted reply in ${t.language}. Nothing is refunded.`,
         payload: { to: m.from.email, subject: m.subject, inReplyTo: m.messageId, draft: doc.draft },
         ref,
@@ -733,7 +813,7 @@ const handleMail = async (config, m, delay) => {
     doc.draft = await draftReply(config, mail, "Confirm we have refunded their payment; it reaches the original payment method in 5–7 working days.");
     // One refund card per member: earlier open ones from the same person are folded into this one.
     const earlierRefunds = await OpsAction.find({ module: "support", type: "support.refund", status: { $in: WAITING }, "payload.to": m.from.email }).lean();
-    const again = `${earlierRefunds.length ? `They wrote ${earlierRefunds.length + 1} times about this refund. ` : asked ? `They have asked for a refund ${asked + 1} times; the first got the refund policy reply. ` : ""}${
+    const again = `${earlierRefunds.length ? `They wrote ${earlierRefunds.length + 1} times about this refund. ` : asked ? `They have asked for a refund ${asked + 1} times; the earlier mails got the refund policy replies. ` : ""}${
       !user && open.length ? "They paid but have no account: the policy refunds this case. " : open.length > 1 ? "Charged more than once. " : ""
     }`;
     const card = await propose("support", {
@@ -743,7 +823,7 @@ const handleMail = async (config, m, delay) => {
       title: `Refund request from ${who}`,
       reason: `${again}${t.summary} ${user ? `Member ${user.basic.fullName}, joined ${new Date(user.createdAt).toLocaleDateString("en-IN")}, ${(user.transactions ?? []).filter((x) => x.paymentId && x.amountPaid > 0 && !x.refundId).length} refundable payment(s) on the account.` : "No account found with this email."}${lookup}`,
       effect: "Waits for you: Refund (Razorpay) or Ignore. Refunds are never automatic.",
-      payload: { userId: user?._id ? String(user._id) : null, payments, to: m.from.email, subject: m.subject, inReplyTo: m.messageId, draft: doc.draft },
+      payload: { userId: user?._id ? String(user._id) : null, payments, to: m.from.email, subject: m.subject, inReplyTo: m.messageId, draft: doc.draft, refundAsks: asked + 1 },
       ref,
     });
     if (card && earlierRefunds.length) {

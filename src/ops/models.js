@@ -46,8 +46,9 @@ const ConfigSchema = new Schema(
       netRevenuePerMember: { type: Number, default: 285 },
       // Real cost per member (Meta's count corrected by our own joins) that counts as losing (₹, 7 and 14 days).
       losingCostPerMember: { type: Number, default: 420 },
-      // Hours of notice before support replies, verification and ad changes run.
-      supportDelayHours: { type: Number, default: 8 },
+      // Hours of notice before support replies, verification and ad changes run. Support is
+      // capped at 2 h (owner, 30 Nov 2026: ads promise every mail a reply within 3 hours).
+      supportDelayHours: { type: Number, default: 2 },
       adNoticeHours: { type: Number, default: 24 },
       commentDeleteHours: { type: Number, default: 24 },
       // Monthly Claude API budget (USD); the agent stops calling Claude past it.
@@ -423,18 +424,25 @@ const BRIEF_FIXES = [
   ],
 ];
 const migrate = async (doc) => {
-  if (doc.migrations?.brief20261126) return doc;
-  let brief = doc.brief || "";
-  for (const [from, to] of BRIEF_FIXES) brief = brief.replace(from, to);
-  doc.brief = brief;
-  doc.set("migrations.brief20261126", new Date());
+  if (doc.migrations?.brief20261126 && doc.migrations?.supportDelay20261130) return doc;
+  if (!doc.migrations?.brief20261126) {
+    let brief = doc.brief || "";
+    for (const [from, to] of BRIEF_FIXES) brief = brief.replace(from, to);
+    doc.brief = brief;
+    doc.set("migrations.brief20261126", new Date());
+  }
+  // Once (30 Nov 2026): support replies go after 2 h, not 8, so every mail is answered within 3 hours.
+  if (!doc.migrations?.supportDelay20261130) {
+    doc.set("limits.supportDelayHours", 2);
+    doc.set("migrations.supportDelay20261130", new Date());
+  }
   await doc.save();
   return doc;
 };
 
 export const getConfig = async () => {
   const doc = await OpsConfig.findById("ops");
-  return doc ? migrate(doc) : OpsConfig.create({ _id: "ops", brief: DEFAULT_BRIEF, migrations: { brief20261126: new Date() } });
+  return doc ? migrate(doc) : OpsConfig.create({ _id: "ops", brief: DEFAULT_BRIEF, migrations: { brief20261126: new Date(), supportDelay20261130: new Date() } });
 };
 
 export const DEFAULT_BRIEF = `Seetha Rama Kalyana (seetharamakalyana.in) is a matrimony site for Kannada, Telugu, Tamil and Hindi families.

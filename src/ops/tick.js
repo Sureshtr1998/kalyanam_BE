@@ -4,7 +4,7 @@ import { metaConfigured, pageConfigured, resolvePage, igConfigured } from "./met
 import { mailConfigured } from "./mail.js";
 import { claudeConfigured } from "./claude.js";
 import { runAdsCycle } from "./ads.js";
-import { redraftPassedReplies, tidyWaitingDrafts, refreshOpenRefunds, runSupportCycle } from "./support.js";
+import { redraftPassedReplies, tidyWaitingDrafts, refreshOpenRefunds, runSupportCycle, sendHoldingReplies } from "./support.js";
 import { runReminders } from "./reminders.js";
 import { setRampBases } from "./ads.js";
 import { runAlgorithmCycle, startAlgorithm } from "./algorithm.js";
@@ -460,6 +460,8 @@ const runTick = async ({ config, t, done, deadline, source }) => {
 
   if (config.modes.support !== "off" && mailConfigured() && claudeConfigured()) {
     done.push(await attempt("support", runSupportCycle));
+    // Mail waiting on the owner gets a holding reply after 2 h (the 3-hour promise in the ads).
+    done.push(await attempt("holdingReplies", () => sendHoldingReplies()));
   }
   // Reminders to unpaid sign-ups and unverified members (a few per run, 8 am – 9 pm IST).
   if (config.modes.support === "live" && Date.now() < deadline - 25000) {

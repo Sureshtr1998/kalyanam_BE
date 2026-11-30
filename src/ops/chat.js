@@ -26,7 +26,7 @@ const HOW_IT_WORKS = `How the app and its agent work (for explaining, not a prom
 - Results are judged on real paid members: Meta's count is corrected by our own sign-ups (per-language tags on each ad's link), so the "cost per real member" is what matters.
 - Organic Facebook and Instagram posts are planned daily, carry tracked codes (?p=…) to count sign-ups per post, and are never boosted or turned into ads.
 - Comments: hate, spam and criticism are hidden and deleted after 24h; others get same-language replies.
-- Support mail: replies go after 8h unless cancelled; OTP help and profile corrections are applied after 8h with Undo; refunds always wait for the owner.
+- Support mail: every mail gets a reply within 3 hours, day or night (promised in the ads). Replies, OTP help and profile corrections go after 2h unless cancelled (corrections with Undo); a refund ask gets two convincing replies (policy, membership starts 1 March 2027) and only the 3rd refund mail goes to the owner; refund cards and urgent mail wait for the owner, with a holding reply after 2h (\"handling it personally\" only from the 3rd refund mail).
 - SEO: blog posts and Search Console checks. The Learning system ("Brain") learns from results for ads, organic and SEO.
 - The owner watches WhatsApp: urgent problems and failures are sent there.`;
 

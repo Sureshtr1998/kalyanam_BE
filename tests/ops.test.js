@@ -87,7 +87,7 @@ const { OpsAction, OpsConfig, OpsMail, OpsPost, OpsCreative } = await import("..
 await import("../src/ops/adsCreative.js");
 await import("../src/ops/ads.js");
 const { default: imagekit } = await import("../src/config/imageKit.js");
-const { runSupportCycle } = await import("../src/ops/support.js");
+const { runSupportCycle, sendHoldingReplies } = await import("../src/ops/support.js");
 const { execute, runDue } = await import("../src/ops/actions.js");
 const { runCommentsCycle } = await import("../src/ops/comments.js");
 const { default: User } = await import("../src/models/User.js");
@@ -135,7 +135,7 @@ describe("Ops API access", () => {
     const res = await api().get("/api/manage/ops/overview").set("x-auth-token", tokenFor(admin));
     expect(res.status).toBe(200);
     expect(res.body.modes).toMatchObject({ ads: "shadow", support: "shadow", organic: "off" });
-    expect(res.body.limits.supportDelayHours).toBe(8);
+    expect(res.body.limits.supportDelayHours).toBe(2);
   });
 
   it("rejects an unknown mode", async () => {
@@ -179,14 +179,61 @@ describe("support mail", () => {
     const a = await OpsAction.findOne({ type: "support.verify" });
     expect(a.status).toBe("scheduled");
     const hours = (a.runAt.getTime() - Date.now()) / 3600000;
-    expect(hours).toBeGreaterThan(7.9);
-    expect(hours).toBeLessThan(8.1);
+    // 2 h, so every mail is answered within 3 hours (the promise in the ads).
+    expect(hours).toBeGreaterThan(1.9);
+    expect(hours).toBeLessThan(2.1);
 
     await execute(a._id);
     expect((await User.findById(user._id)).isVerified).toBe(true);
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toBe(user.basic.email);
     expect(sent[0].text).not.toMatch(/Secret@123|password:/i);
+  });
+
+  it("never waits more than 2 hours to reply, even if an old setting says 8", async () => {
+    await goLive();
+    await OpsConfig.updateOne({ _id: "ops" }, { $set: { "limits.supportDelayHours": 8 } });
+    triage.mockReturnValue({ category: "question", language: "English", summary: "Asks about price", mobile: "", email: "", confidence: 0.9 });
+    inbox.push(mail(41, "cap.person@example.test", "How much is it?"));
+    await runSupportCycle();
+    const a = await OpsAction.findOne({ type: "support.reply", "payload.to": "cap.person@example.test" });
+    expect((a.runAt.getTime() - Date.now()) / 3600000).toBeLessThan(2.1);
+  });
+
+  it("sends one holding reply to mail that waits for the owner past 2 hours", async () => {
+    await goLive();
+    triage.mockReturnValue({ category: "urgent", language: "English", summary: "Someone is misusing my photos", mobile: "", email: "", confidence: 0.9 });
+    inbox.push(mail(42, "urgent.person@example.test", "Someone is misusing my photos"));
+    await runSupportCycle();
+    const card = await OpsAction.findOne({ "payload.to": "urgent.person@example.test", status: "needs_you" });
+    expect(card).not.toBeNull();
+    sent.length = 0;
+
+    // Not yet: the owner has 2 hours to answer first.
+    expect(await sendHoldingReplies()).toBe(0);
+    const later = card.createdAt.getTime() + 2 * 3600000 + 60000;
+    expect(await sendHoldingReplies(later)).toBe(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe("urgent.person@example.test");
+    expect(sent[0].inReplyTo).toBe(card.payload.inReplyTo);
+    // Only once, and the card still waits for the owner.
+    expect(await sendHoldingReplies(later + 3600000)).toBe(0);
+    const after = await OpsAction.findById(card._id);
+    expect(after.status).toBe("needs_you");
+    expect(after.result.steps.at(-1).type).toBe("support.holding");
+  });
+
+  it("sends no holding reply in shadow mode or once the owner has acted", async () => {
+    triage.mockReturnValue({ category: "urgent", language: "English", summary: "Help", mobile: "", email: "", confidence: 0.9 });
+    inbox.push(mail(43, "shadow.person@example.test", "Help"));
+    await runSupportCycle();
+    sent.length = 0;
+    const later = Date.now() + 3 * 3600000;
+    expect(await sendHoldingReplies(later)).toBe(0);
+    await goLive();
+    await OpsAction.updateMany({ "payload.to": "shadow.person@example.test" }, { $set: { status: "done" } });
+    expect(await sendHoldingReplies(later)).toBe(0);
+    expect(sent).toHaveLength(0);
   });
 
   it("answers several mails from the same person with one reply", async () => {
@@ -230,11 +277,25 @@ describe("support mail", () => {
     expect(REFUND_POLICY_REPLY).toMatch(/refund-policy/);
     expect(REFUND_POLICY_REPLY).toMatch(/1 March 2027/);
 
-    // Asking again brings it to Needs you.
+    // The second ask gets a second, warmer convincing reply: still no card for the owner.
     inbox.push(mail(7, user.basic.email, "I want my refund, please"));
     await runSupportCycle();
+    expect(await OpsAction.exists({ type: "support.refund" })).toBeNull();
+    const second = await OpsAction.findOne({ type: "support.reply", "payload.to": user.basic.email, title: /2nd ask/ });
+    expect(second).toMatchObject({ status: "scheduled" });
+    const { REFUND_SECOND_REPLY, holdingInstruction } = await import("../src/ops/support.js");
+    expect(REFUND_SECOND_REPLY).toMatch(/refund-policy/);
+    expect(REFUND_SECOND_REPLY).not.toMatch(/handling it personally/);
+
+    // Only the third ask brings it to Needs you.
+    inbox.push(mail(8, user.basic.email, "Third time: refund my money"));
+    await runSupportCycle();
     const a = await OpsAction.findOne({ type: "support.refund" });
-    expect(a.reason).toMatch(/asked for a refund 2 times; the first got the refund policy reply/);
+    expect(a.reason).toMatch(/asked for a refund 3 times; the earlier mails got the refund policy replies/);
+    expect(a.payload.refundAsks).toBe(3);
+    // Its holding reply may say "handling it personally"; an earlier refund card's may not.
+    expect(holdingInstruction(a)).toMatch(/handling it personally/);
+    expect(holdingInstruction({ type: "support.refund", payload: { refundAsks: 1 } })).not.toMatch(/handling it personally/);
     expect(a.status).toBe("needs_you");
     expect(a.runAt).toBeUndefined();
     expect(a.payload.payments).toEqual([expect.objectContaining({ paymentId: "pay_1", amount: 351 })]);
@@ -547,7 +608,7 @@ describe("profile change requests", () => {
     await runSupportCycle();
     const a = await OpsAction.findOne({ type: "support.profile_change" });
     expect(a.status).toBe("scheduled");
-    expect((a.runAt.getTime() - Date.now()) / 3600000).toBeGreaterThan(7.9);
+    expect((a.runAt.getTime() - Date.now()) / 3600000).toBeGreaterThan(1.9);
     expect(a.effect).toContain(`${before} → 1985-11-05`);
 
     await execute(a._id);
@@ -1877,6 +1938,7 @@ describe("refund requests and repeat-mail alerts", () => {
     razorpay.payments.all = vi.fn(async () => ({ items: [] }));
     inbox.push(mail(412, "nobody@example.test", "refund"));
     inbox.push(mail(413, "nobody@example.test", "refund please, I paid"));
+    inbox.push(mail(414, "nobody@example.test", "third mail: refund please"));
     await runSupportCycle();
     const none = await OpsAction.findOne({ type: "support.refund", "payload.to": "nobody@example.test" });
     expect(none.reason).toMatch(/No payment with their email or mobile in Razorpay/);
