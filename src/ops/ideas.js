@@ -220,7 +220,8 @@ Days already with an organic post: ${[...new Set(upcoming.map((p) => ist(p.publi
         // scheduled (Facebook takes posts 10+ min ahead); too soon moves it to the next day.
         const [hh, mm] = /^([01]?\d|2[0-3]):([0-5]\d)$/.test(s.post.time || "") ? s.post.time.split(":").map(Number) : [19, 30];
         let publishAt = atIst(date, hh, mm);
-        if (publishAt < new Date(Date.now() + 30 * 60000)) publishAt = atIst(ist(new Date(Date.now() + 86400000)).toISOString().slice(0, 10), hh, mm);
+        // A day later each time until it's far enough ahead (just before midnight, "tomorrow" can still be too soon).
+        while (publishAt < new Date(Date.now() + 30 * 60000)) publishAt = new Date(publishAt.getTime() + 86400000);
         const language = s.language || "English";
         const post = await OpsPost.create({
           publishAt,

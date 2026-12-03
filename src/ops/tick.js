@@ -17,7 +17,7 @@ import { proposeMergeTest, runAdsPlanning, scheduleMergeTest } from "./adsGrowth
 import { preflightLaunches, tagIdeaCreatives } from "./adsCreative.js";
 import { autoPlanIdeas } from "./ideas.js";
 import { ensureAutomation } from "./automation.js";
-import { autoVerifyDue, getAutoVerifySettings } from "../utils/autoVerify.js";
+import { autoVerifyDue } from "../utils/autoVerify.js";
 import { runMembershipCycle, showInactivityHidden } from "../utils/membership.js";
 
 // Handlers register themselves on import.
@@ -457,9 +457,8 @@ const runTick = async ({ config, t, done, deadline, source }) => {
   // Vercel Cron is the timer now; the first tick from it removes the old QStash schedule.
   await ensureAutomation({ source }).catch(() => {});
 
-  // In-app "OTP not received" help requests: verify the ones past their wait (only when the admin switch is on).
-  await getAutoVerifySettings()
-    .then((s) => (s.enabled ? autoVerifyDue() : 0))
+  // In-app "OTP not received" help requests: verify the ones past their 4-hour wait (always on since 3 Dec 2026).
+  await autoVerifyDue()
     .catch((err) => console.error("[ops] auto-verify sweep", err.message));
 
   // Every tick: due actions first (replies and verifications waiting on their notice period).

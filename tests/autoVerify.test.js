@@ -59,10 +59,10 @@ describe("verification help and auto-verify mode", () => {
     expect(res.status).toBe(400);
   });
 
-  it("does nothing while the mode is off", async () => {
+  it("verifies even though the old Members switch was off (always on since 3 Dec 2026)", async () => {
     const user = await helpRequested(5);
-    expect((await internal({ userId: String(user._id) })).body.verified).toBe(false);
-    expect((await User.findById(user._id).lean()).isVerified).toBe(false);
+    expect((await internal({ userId: String(user._id) })).body.verified).toBe(true);
+    expect((await User.findById(user._id).lean()).isVerified).toBe(true);
   });
 
   it("does nothing before 4 hours", async () => {
@@ -88,24 +88,21 @@ describe("verification help and auto-verify mode", () => {
     expect((await api().post("/api/auto-verify").send({})).status).toBe(404);
   });
 
-  it("lets an admin turn the mode on, which verifies everyone already due", async () => {
+  it("an admin's check verifies everyone already due; there is no switch any more", async () => {
     const token = await asAdmin();
     const due = await helpRequested(6, { email: "due@example.test", mobile: "9000044444" });
     const notYet = await helpRequested(1, { email: "soon@example.test", mobile: "9000055555" });
-
-    const res = await api().post("/api/manage/auto-verify").set("x-auth-token", token).send({ enabled: true });
+    const res = await api().get("/api/manage/auto-verify").set("x-auth-token", token);
     expect(res.status).toBe(200);
-    expect(res.body.enabled).toBe(true);
+    expect(res.body).toMatchObject({ enabled: true, waiting: 1 });
     expect((await User.findById(due._id).lean()).isVerified).toBe(true);
     expect((await User.findById(notYet._id).lean()).isVerified).toBe(false);
-
-    const off = await api().post("/api/manage/auto-verify").set("x-auth-token", token).send({ enabled: false });
-    expect(off.body.enabled).toBe(false);
+    expect((await api().post("/api/manage/auto-verify").set("x-auth-token", token).send({ enabled: false })).status).toBe(404);
   });
 
-  it("keeps the switch admin-only", async () => {
+  it("keeps the check admin-only", async () => {
     const member = await createUser();
-    const res = await api().post("/api/manage/auto-verify").set("x-auth-token", tokenFor(member)).send({ enabled: true });
+    const res = await api().get("/api/manage/auto-verify").set("x-auth-token", tokenFor(member));
     expect([401, 403, 404]).toContain(res.status);
   });
 });

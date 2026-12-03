@@ -1,28 +1,16 @@
-import Settings from "../models/Settings.js";
 import User from "../models/User.js";
 import { notify } from "../config/msg91Email.js";
-
-const SETTINGS_ID = "global";
 
 /** How long after a member's first help request auto-verify mode verifies them. */
 export const AUTO_VERIFY_DELAY_MS = 4 * 60 * 60 * 1000;
 export const AUTO_VERIFY_DELAY = "14400s"; // QStash delay, same 4 hours
 
-export const getAutoVerifySettings = async () => {
-  const s = await Settings.findById(SETTINGS_ID).lean();
-  return {
-    enabled: !!s?.autoVerifyHelp,
-    updatedBy: s?.autoVerifyUpdatedBy ?? null,
-    updatedAt: s?.autoVerifyUpdatedAt ?? null,
-  };
-};
-
-export const setAutoVerify = (enabled, updatedBy) =>
-  Settings.findByIdAndUpdate(
-    SETTINGS_ID,
-    { autoVerifyHelp: !!enabled, autoVerifyUpdatedBy: updatedBy, autoVerifyUpdatedAt: new Date() },
-    { upsert: true }
-  );
+/**
+ * In-app help requests are always auto-verified after 4 hours (owner, 3 Dec 2026:
+ * the agent handles it, so the Members switch was removed). The old Settings flag
+ * is no longer read.
+ */
+export const getAutoVerifySettings = async () => ({ enabled: true });
 
 /**
  * Verifies one member if auto-verify mode is on, they asked for help at least 4 hours ago,
