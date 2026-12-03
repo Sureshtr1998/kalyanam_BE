@@ -10,7 +10,7 @@ import { adsSettings, unitStates } from "../../ops/ads.js";
 import { IDEAS, loadIdeaLibrary } from "../../ops/adsIdeas.js";
 import { toolsOverview, updateTool } from "../../ops/tools.js";
 import { growth } from "../../ops/review.js";
-import { deletePostImage, organicSignups, renderDone, renderQueue, replanWeek, storyConcepts, unscheduleFacebook } from "../../ops/organic.js";
+import { cancelPost, deletePostImage, organicSignups, renderDone, renderQueue, replanWeek, storyConcepts, unscheduleFacebook } from "../../ops/organic.js";
 import { planIdea, addStandingIdea, removeStandingIdea } from "../../ops/ideas.js";
 import { hinduCalendar } from "../../ops/hinduCalendar.js";
 import { langPath } from "../../ops/links.js";
@@ -335,6 +335,15 @@ router.post(
       }
     }
     return res.json({ action: a, msg: `Cancelled${note}` });
+  })
+);
+
+/** Cancels one of the agent's posts that hasn't gone out, and takes it off Facebook. */
+router.post(
+  "/manage/ops/posts/:id/cancel",
+  wrap(async (req, res) => {
+    const r = await cancelPost(req.params.id, by(req));
+    return res.json({ ...r, msg: r.removedFromFacebook ? "Cancelled and removed from Facebook" : r.error ? `Cancelled. Facebook didn't remove it yet (${r.error}); the agent retries every 15 minutes.` : "Cancelled" });
   })
 );
 

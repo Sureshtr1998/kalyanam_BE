@@ -213,6 +213,9 @@ Days already with an organic post: ${[...new Set(upcoming.map((p) => ist(p.publi
     try {
       if (s.kind === "organic_post") {
         if (config.modes.organic === "off") throw new Error("Organic posts are switched off");
+        // Ideas the agent plans on its own never add posts (2 Dec 2026: a review idea doubled the owner's
+        // hand-scheduled evenings). The weekly planner owns organic posts; the owner's own ideas still may.
+        if (auto) throw new Error("Not added: the weekly post planner covers organic posts. Ask for it yourself if you want this post.");
         // 7:30 pm, or the time the owner asked for (owner, 30 Nov 2026). It needs 30 min to be drawn and
         // scheduled (Facebook takes posts 10+ min ahead); too soon moves it to the next day.
         const [hh, mm] = /^([01]?\d|2[0-3]):([0-5]\d)$/.test(s.post.time || "") ? s.post.time.split(":").map(Number) : [19, 30];

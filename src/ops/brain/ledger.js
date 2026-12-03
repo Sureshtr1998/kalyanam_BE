@@ -1,5 +1,6 @@
 import User from "../../models/User.js";
 import { AdSnapshot } from "../models.js";
+import { ignoredRanges, isIgnored } from "./store.js";
 
 /*
  * The ledger: one source of truth for what each channel brought, from our own
@@ -84,10 +85,15 @@ export const adMemberValue = async (now = Date.now()) => {
 export const campaignDays = async (entityId, { days = 42, until } = {}) => {
   const end = until ?? new Date(Date.now() - DAY).toISOString().slice(0, 10);
   const since = new Date(Date.parse(end) - (days - 1) * DAY).toISOString().slice(0, 10);
-  return AdSnapshot.find({ level: "campaign", entityId, date: { $gte: since, $lte: end } })
-    .sort({ date: 1 })
-    .select("date spend paid dailyBudget frequency")
-    .lean();
+  const [rows, ignore] = await Promise.all([
+    AdSnapshot.find({ level: "campaign", entityId, date: { $gte: since, $lte: end } })
+      .sort({ date: 1 })
+      .select("date spend paid dailyBudget frequency")
+      .lean(),
+    ignoredRanges(),
+  ]);
+  // Days the owner said not to learn from are left out (OpsConfig.brain.ignore).
+  return rows.filter((r) => !isIgnored(r.date, ignore));
 };
 
 /** Sign-ups traced to one organic post (both platforms), in a window. */

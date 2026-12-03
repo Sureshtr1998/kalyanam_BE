@@ -186,6 +186,27 @@ describe("support mail", () => {
     expect((await OpsMail.findOne({ uid: 1 })).category).toBe("company");
   });
 
+  it("never sends an empty reply: retries the writer, then a plain fallback (2 Dec 2026)", async () => {
+    await goLive();
+    const { ask } = await import("../src/ops/claude.js");
+    const { WHICH_ACCOUNT_FALLBACK } = await import("../src/ops/support.js");
+    triage.mockReturnValue({ category: "verification", language: "English", summary: "No OTP", mobile: "9000000001", email: "nobody.here@example.test", confidence: 0.9 });
+    // The reply writer answers with nothing, on both models; everything else behaves as usual.
+    const usual = ask.getMockImplementation();
+    ask.mockImplementation(async (p) => (p.task === "support.reply" ? "" : usual(p)));
+    inbox.push(mail(51, "empty.reply@example.test", "otp not came"));
+    try {
+      await runSupportCycle();
+    } finally {
+      ask.mockImplementation(usual);
+    }
+    expect(ask.mock.calls.filter(([p]) => p.task === "support.reply").map(([p]) => p.tier).slice(-2)).toEqual(["sort", "write"]);
+    const card = await OpsAction.findOne({ type: "support.reply", "payload.to": "empty.reply@example.test" });
+    expect(card.payload.draft.trim().length).toBeGreaterThan(20);
+    expect(card.payload.draft).toMatch(/mobile number and the email address/);
+    expect(WHICH_ACCOUNT_FALLBACK).toMatch(/Team Seetha Rama Kalyana$/);
+  });
+
   it("only logs a verification in shadow mode", async () => {
     const user = await createUser();
     triage.mockReturnValue({ category: "verification", language: "Kannada (Kannada script)", summary: "No OTP", mobile: user.basic.mobile, email: "", confidence: 0.9 });
@@ -855,6 +876,15 @@ describe("plan an idea", () => {
     const idea = await OpsAction.findById(res.body.ideaId);
     expect(idea.type).toBe("ops.idea");
     expect(idea.effect).toBe("3 of 5 step(s) scheduled");
+  });
+
+  it("never adds posts from review ideas the agent plans on its own (2 Dec 2026 doubled evenings)", async () => {
+    const { autoPlanIdeas } = await import("../src/ops/ideas.js");
+    const old = await OpsAction.create({ module: "organic", type: "ops.note", status: "idea", title: "Weekly organic posts in all four languages", reason: "More posts" });
+    await OpsAction.collection.updateOne({ _id: old._id }, { $set: { createdAt: new Date(Date.now() - 3 * 86400000) } });
+    ideaPlan.mockReturnValue({ title: "Weekly posts", steps: [{ ...empty, kind: "organic_post", date: future(1), summary: "Kannada post", language: "Kannada", post: { ...empty.post, topic: "Auto review post", headline: "h", caption: "c" } }] });
+    await autoPlanIdeas();
+    expect(await OpsPost.exists({ topic: "Auto review post" })).toBeNull();
   });
 
   it("plans review ideas nobody acted on for 48 hours", async () => {
@@ -2856,5 +2886,24 @@ describe("calendar previews", () => {
     const a = res.body.actions.find((x) => x.title === "Reply to Asker");
     expect(a.mail).toMatchObject({ subject: "No profiles", from: { name: "Asker" } });
     expect(a.mail.text).toBe("I searched 17 castes and found nobody.\nWhat should I do?");
+  });
+});
+
+describe("cancelling an agent post directly (3 Dec 2026)", () => {
+  it("cancels a Facebook-only post whose card is done, and takes it off Facebook", async () => {
+    const post = await OpsPost.create({
+      publishAt: new Date(Date.now() + 86400000), language: "Tamil", topic: "Doubled evening", caption: "c",
+      platforms: ["facebook"], status: "scheduled", results: { facebookId: "fb_doubled" },
+    });
+    await OpsAction.create({ module: "organic", type: "organic.schedule", status: "done", title: "t", ref: { kind: "post", id: String(post._id) }, payload: { postId: String(post._id) } });
+    const token = tokenFor(await createUser({ rest: { isAdmin: true } }));
+    const res = await api().post(`/api/manage/ops/posts/${post._id}/cancel`).set("x-auth-token", token).send({});
+    expect(res.status).toBe(200);
+    expect(res.body.msg).toBe("Cancelled and removed from Facebook");
+    expect(metaCalls.deleteFacebookPost).toHaveBeenCalledWith("fb_doubled");
+    expect((await OpsPost.findById(post._id)).status).toBe("cancelled");
+    // Twice: refused, nothing more removed.
+    const again = await api().post(`/api/manage/ops/posts/${post._id}/cancel`).set("x-auth-token", token).send({});
+    expect(again.status).toBe(409);
   });
 });

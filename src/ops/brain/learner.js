@@ -1,7 +1,7 @@
 import User from "../../models/User.js";
 import { AdSnapshot, OpsReport } from "../models.js";
 import { calibration } from "../adsEngine.js";
-import { OpsPrediction, PARAMS, accuracy, brainState, saveBrain } from "./store.js";
+import { OpsPrediction, PARAMS, accuracy, brainState, ignoredRanges, isIgnored, overlapsIgnored, saveBrain } from "./store.js";
 import { postSignups, seoSignups, sourceMix } from "./ledger.js";
 import { clamp } from "./stats.js";
 
@@ -36,8 +36,14 @@ export const actualFor = async (p) => {
 /** Scores every prediction that's due. Returns how many were scored. */
 export const scoreDue = async (now = Date.now()) => {
   const due = await OpsPrediction.find({ scoredAt: null, dueAt: { $lte: new Date(now) } }).limit(200);
+  const ignore = await ignoredRanges();
   let n = 0;
   for (const p of due) {
+    // A result measured over days the owner said to ignore teaches nothing: drop it.
+    if (p.from && p.to && overlapsIgnored(p.from, p.to, ignore)) {
+      await OpsPrediction.deleteOne({ _id: p._id });
+      continue;
+    }
     const actual = await actualFor(p).catch(() => null);
     if (actual == null) {
       // Can't be read for 3 weeks after it was due: drop it rather than keep trying.
@@ -124,8 +130,10 @@ export const selfTune = async (now = Date.now()) => {
 export const languageMoney = async (value, now = Date.now()) => {
   const from = day(now - 15 * DAY);
   const to = day(now - DAY);
-  const rows = await AdSnapshot.find({ level: "campaign", date: { $gte: from, $lte: to } }).lean();
-  const acct = await AdSnapshot.find({ level: "account", date: { $gte: from, $lte: to } }).lean();
+  const ignore = await ignoredRanges();
+  const keep = (r) => !isIgnored(r.date, ignore);
+  const rows = (await AdSnapshot.find({ level: "campaign", date: { $gte: from, $lte: to } }).lean()).filter(keep);
+  const acct = (await AdSnapshot.find({ level: "account", date: { $gte: from, $lte: to } }).lean()).filter(keep);
   const calib = calibration({ metaPaid: acct.reduce((t, r) => t + (r.paid || 0), 0), realJoins: acct.reduce((t, r) => t + (r.joined || 0), 0) });
   const by = new Map();
   for (const r of rows) {

@@ -269,18 +269,33 @@ export const tidyReply = (text) => {
   return `${head}${t}\n\n${signed || /^[\x00-\x7F]/.test(t) ? "Warm regards,\n" : ""}${SIGN_OFF}`;
 };
 
-const draftReply = async (config, mail, instruction, tier = "sort") =>
+const draftOnce = async (config, mail, instruction, tier) =>
   tidyReply(await ask({
     task: "support.reply",
     tier,
     system: replySystem(config.brief),
     prompt: `Language and script to reply in: ${mail.language}
 Their mail (subject "${mail.subject}"):
-"""${mail.text.slice(0, 3000)}"""
+"""${String(mail.text ?? "").slice(0, 3000)}"""
 
 What to say: ${instruction}`,
     maxTokens: 600,
   }));
+
+/**
+ * A drafted reply. An empty answer is tried again once on the stronger model
+ * (2 Dec 2026: an empty draft failed and the member got no reply); `fallback`
+ * is used if it is still empty.
+ */
+const draftReply = async (config, mail, instruction, tier = "sort", fallback = "") => {
+  const first = await draftOnce(config, mail, instruction, tier);
+  if (first.trim()) return first;
+  const second = await draftOnce(config, mail, instruction, tier === "sort" ? "write" : tier).catch(() => "");
+  return second.trim() ? second : tidyReply(fallback);
+};
+
+/** The plain fallback when no account matches (English; the member's language when the writer works). */
+export const WHICH_ACCOUNT_FALLBACK = "Thank you for writing to us. To find your account, please reply with the mobile number and the email address you registered with, and we will sort it out for you.\n\nTeam Seetha Rama Kalyana";
 
 const ANSWER_SCHEMA = {
   type: "object",
@@ -755,7 +770,7 @@ const handleMail = async (config, m, delay) => {
         title: `Reply to ${who}: which account?`,
         reason: `${t.summary} Mobile "${t.mobile || "none"}", email "${email || m.from.email}" don't point to the same account${byMobile ? ` (the mobile belongs to ${byMobile.basic.email})` : ""}.`,
         effect: `Sends the drafted reply in ${t.language}, asking for the registered mobile and email. Nothing is verified.`,
-        payload: { to: m.from.email, subject: m.subject, inReplyTo: m.messageId, draft: await draftReply(config, mail, "Ask them to reply with the mobile number and email they registered with, so we can verify their account.") },
+        payload: { to: m.from.email, subject: m.subject, inReplyTo: m.messageId, draft: await draftReply(config, mail, "Ask them to reply with the mobile number and email they registered with, so we can verify their account.", "sort", WHICH_ACCOUNT_FALLBACK) },
         ref,
       });
     }

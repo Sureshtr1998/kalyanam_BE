@@ -440,6 +440,13 @@ const runTick = async ({ config, t, done, deadline, source }) => {
       .then(() => OpsConfig.updateOne({ _id: "ops" }, { $set: { "migrations.orphanCreatives20261128": new Date() } }))
       .catch((err) => console.error("[ops] orphan creatives", err.message));
   }
+  // Once (owner, 3 Dec 2026): the Learning system forgets the bad week of 23–29 Nov.
+  if (!config.migrations?.brainForget20261203) {
+    await import("./brain/index.js")
+      .then((b) => b.forgetBadWeek())
+      .then(() => OpsConfig.updateOne({ _id: "ops" }, { $set: { "migrations.brainForget20261203": new Date() } }))
+      .catch((err) => console.error("[ops] brain forget", err.message));
+  }
   // Once: fold the old two-card pairs (hide + delete, Facebook + Instagram) into one card each.
   if (!config.migrations?.mergePairs20261127b) {
     await mergeLegacyPairs()

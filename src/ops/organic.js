@@ -1,9 +1,9 @@
 import imagekit from "../config/imageKit.js";
 import User from "../models/User.js";
-import { OpsCreative, OpsPost, OpsReport, getConfig, OpsStory } from "./models.js";
+import { OpsAction, OpsCreative, OpsPost, OpsReport, getConfig, OpsStory } from "./models.js";
 import { ask } from "./claude.js";
 import { handle, notice, propose } from "./actions.js";
-import { deleteFacebookPost, fetchLiveStories, lastInsightErrors, publishFacebookStory, publishInstagramStory, fetchPostPerformance, fetchScheduledTimes, igConfigured, publishInstagramPhoto, scheduleFacebookPhoto } from "./meta.js";
+import { deleteFacebookPost, fetchLiveStories, lastInsightErrors, publishFacebookStory, publishInstagramStory, fetchPostPerformance, fetchScheduledTimes, igConfigured, publishInstagramPhoto, resolvePage, scheduleFacebookPhoto } from "./meta.js";
 
 /** Reads the Page's scheduled posts; null when Meta can't be read (then nothing is planned). */
 const scheduledOrNull = () => fetchScheduledTimes().catch((err) => {
@@ -752,6 +752,11 @@ handle("organic.schedule", async (action) => {
   const post = await OpsPost.findById(action.payload.postId);
   if (!post || post.status === "cancelled") return { skipped: true };
   if (!post.imageUrl) throw new Error("The post has no image yet");
+  // Made while Instagram couldn't be found: it goes to Instagram too once it can (2 Dec 2026).
+  if (!post.platforms.includes("instagram")) {
+    await resolvePage().catch(() => {});
+    if (igConfigured()) post.platforms = [...post.platforms, "instagram"];
+  }
   const fb = await scheduleFacebookPhoto({ imageUrl: post.imageUrl, publishAt: post.publishAt, caption: captionFor(post, "facebook") });
   post.results = { ...post.results, facebookId: fb.id };
   post.status = "scheduled";
@@ -809,6 +814,35 @@ handle("organic.publish_ig", async (action) => {
   await deletePostImage(post);
   return { instagramId: r.id };
 });
+
+/**
+ * Cancels one of the agent's posts that hasn't gone out, whatever its cards say
+ * (3 Dec 2026: a Facebook-only post's card is already done, so it couldn't be
+ * cancelled from it). Stops its pending steps, removes its image and takes it off Facebook.
+ */
+export const cancelPost = async (postId, by = "admin") => {
+  const post = await OpsPost.findById(postId);
+  if (!post) throw Object.assign(new Error("Post not found"), { status: 404 });
+  if (["published", "cancelled"].includes(post.status) || new Date(post.publishAt) <= new Date()) {
+    throw Object.assign(new Error(`This post can't be cancelled (${post.status === "cancelled" ? "already cancelled" : "already out"})`), { status: 409 });
+  }
+  post.status = "cancelled";
+  post.error = `Cancelled by ${by}`;
+  await post.save();
+  await OpsAction.updateMany(
+    { "ref.id": String(post._id), status: { $in: ["scheduled", "needs_you", "shadow"] } },
+    { $set: { status: "cancelled", decidedBy: by } }
+  );
+  await deletePostImage(post);
+  let removed = false;
+  try {
+    removed = await unscheduleFacebook(post);
+  } catch (err) {
+    // The tick's sweep retries it every 15 minutes.
+    return { cancelled: true, removedFromFacebook: false, error: err.message };
+  }
+  return { cancelled: true, removedFromFacebook: removed };
+};
 
 /**
  * Takes a cancelled post off Facebook when the agent had already scheduled it

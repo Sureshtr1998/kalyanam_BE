@@ -82,6 +82,28 @@ export const brainState = async () => {
   };
 };
 
+/**
+ * Days the Brain must not learn from (owner, 3 Dec 2026: "previous week was a bad
+ * week, I don't want it to learn anything from that"). Inclusive YYYY-MM-DD ranges
+ * in OpsConfig.brain.ignore; ad rows, scoring windows and posts inside them are skipped.
+ */
+export const IGNORE_DEFAULT = [{ from: "2026-11-23", to: "2026-11-29", why: "Owner: a bad week with unexpected events" }];
+export const ignoredRanges = async () => {
+  const b = (await getConfig()).brain ?? {};
+  return (b.ignore ?? IGNORE_DEFAULT).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r?.from ?? "") && /^\d{4}-\d{2}-\d{2}$/.test(r?.to ?? ""));
+};
+/** True when a day (Date or YYYY-MM-DD) falls in an ignored range. */
+export const isIgnored = (date, ranges) => {
+  const d = typeof date === "string" ? date.slice(0, 10) : new Date(new Date(date).getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
+  return ranges.some((r) => d >= r.from && d <= r.to);
+};
+/** True when [from, to) touches an ignored range. */
+export const overlapsIgnored = (from, to, ranges) => {
+  const a = typeof from === "string" ? from.slice(0, 10) : new Date(new Date(from).getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
+  const b = typeof to === "string" ? to.slice(0, 10) : new Date(new Date(to).getTime() + 5.5 * 3600000 - 1).toISOString().slice(0, 10);
+  return ranges.some((r) => a <= r.to && b >= r.from);
+};
+
 /** Saves part of the Brain's state (dot paths under OpsConfig.brain). */
 export const saveBrain = (set) =>
   OpsConfig.updateOne({ _id: "ops" }, { $set: Object.fromEntries(Object.entries(set).map(([k, v]) => [`brain.${k}`, v])) }, { upsert: true });

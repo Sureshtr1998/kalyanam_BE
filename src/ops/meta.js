@@ -24,7 +24,10 @@ const IG = () => process.env.META_IG_USER_ID || pageCache.igId;
 export const resolvePage = async () => {
   if (!process.env.META_ADS_TOKEN) return null;
   if (process.env.META_PAGE_ID && process.env.META_IG_USER_ID) return { pageId: PAGE(), igId: IG() };
-  if (pageCache.at && Date.now() - pageCache.at < 3600_000) return pageCache.pageId ? pageCache : null;
+  // A lookup that found the Page but not its Instagram account is retried after 5 minutes, not an hour
+  // (2 Dec 2026: posts made then went to Facebook only).
+  const fresh = pageCache.pageId && !pageCache.igId ? 300_000 : 3600_000;
+  if (pageCache.at && Date.now() - pageCache.at < fresh) return pageCache.pageId ? pageCache : null;
   try {
     const r = await graphGet("me/accounts", { fields: "id,name,instagram_business_account", limit: 25 });
     const page = (r.data ?? []).find((p) => !process.env.META_PAGE_ID || p.id === process.env.META_PAGE_ID) ?? null;

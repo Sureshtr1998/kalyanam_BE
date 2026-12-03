@@ -4,7 +4,7 @@ import { ADS, judgeLanguage, planBudgets, toDecisions, toPredictions } from "./a
 import { organicPosteriors, pickOrganicIdeas } from "./organicBrain.js";
 import { candidateLines, seoCandidates } from "./seoBrain.js";
 import { adMemberValue, campaignDays, postSignups } from "./ledger.js";
-import { OpsPrediction, accuracy, brainState, recordPredictions, saveBrain } from "./store.js";
+import { IGNORE_DEFAULT, OpsPrediction, accuracy, brainState, ignoredRanges, isIgnored, recordPredictions, saveBrain } from "./store.js";
 import { scoreDue, selfTune, weeklyFindings } from "./learner.js";
 
 /*
@@ -109,8 +109,9 @@ export const brainOrganicPicks = async ({ slots, ideas, required = [], now = Dat
   })
     .select("code idea language publishAt")
     .lean();
+  const ignore = await ignoredRanges();
   const withSignups = [];
-  for (const p of posts) withSignups.push({ ...p, signups: await postSignups(p.code, p.publishAt, new Date(p.publishAt.getTime() + 7 * DAY)) });
+  for (const p of posts.filter((x) => !isIgnored(x.publishAt, ignore))) withSignups.push({ ...p, signups: await postSignups(p.code, p.publishAt, new Date(p.publishAt.getTime() + 7 * DAY)) });
   const posterior = organicPosteriors({ posts: withSignups, ideas });
   const picks = pickOrganicIdeas({ slots, ideas, required, posterior, seed: Math.floor(now / DAY) });
   await saveBrain({ "models.organic": { at: new Date(now), learnedFrom: withSignups.length, signups: withSignups.reduce((t, p) => t + p.signups, 0), picks } });
@@ -263,4 +264,19 @@ export const brainOverview = async () => {
     predictions: recent,
     modes: { ads: config.modes.ads, brain: config.modes.brain ?? "live" },
   };
+};
+
+/**
+ * Once (owner, 3 Dec 2026): forget what the Brain worked out from the bad week of
+ * 23–29 Nov. The budget predictions made on 30 Nov from it are deleted, the ignore
+ * list is stored, and the two-week trial before ad budgets can go live starts again.
+ */
+export const forgetBadWeek = async (now = Date.now()) => {
+  const state = await brainState();
+  const { deletedCount } = await OpsPrediction.deleteMany({ kind: "ads.language", scoredAt: null, madeAt: { $lt: new Date(now) } });
+  await saveBrain({
+    ignore: state.raw.ignore ?? IGNORE_DEFAULT,
+    ...(state.adsMode !== "live" ? { adsShadowSince: new Date(now) } : {}),
+  });
+  return { deleted: deletedCount };
 };
