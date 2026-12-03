@@ -484,16 +484,37 @@ const withoutQuotes = (text = "") =>
 const withPreviews = async (actions) => {
   const ids = actions.flatMap((a) => a.payload?.creativeIds ?? []).filter(Boolean);
   const mailIds = actions.filter((a) => ["mail", "mail-manual"].includes(a.ref?.kind) && a.ref?.id).map((a) => a.ref.id);
-  const [found, mails] = await Promise.all([
+  // Comment cards show the comment itself: who wrote what, where and when (owner, 4 Dec 2026).
+  const commentIds = actions.filter((a) => a.ref?.kind === "comment" && a.ref?.id).map((a) => a.ref.id);
+  const [found, mails, comments] = await Promise.all([
     ids.length ? OpsCreative.find({ _id: { $in: ids } }).select("imageUrl primaryText title translation language audience status").lean() : [],
     mailIds.length ? OpsMail.find({ _id: { $in: mailIds } }).select("from subject text receivedAt createdAt").lean() : [],
+    commentIds.length ? OpsComment.find({ commentId: { $in: commentIds } }).select("commentId platform author text createdAt category status language postId").lean() : [],
   ]);
+  const commentById = new Map(comments.map((c) => [c.commentId, c]));
   const byId = new Map(found.map((c) => [String(c._id), c]));
   const mailById = new Map(mails.map((m) => [String(m._id), m]));
   return actions.map((a) => {
     const out = a.payload?.creativeIds ? { ...a, creatives: a.payload.creativeIds.map((id) => byId.get(String(id))).filter(Boolean) } : { ...a };
     const m = a.ref?.id && ["mail", "mail-manual"].includes(a.ref?.kind) ? mailById.get(String(a.ref.id)) : null;
     if (m) out.mail = { from: m.from, subject: m.subject, at: m.receivedAt ?? m.createdAt, text: withoutQuotes(m.text) };
+    if (a.ref?.kind === "comment") {
+      const c = commentById.get(a.ref.id);
+      const text = c?.text ?? a.payload?.text;
+      if (text != null) {
+        out.comment = {
+          platform: c?.platform ?? a.payload?.platform ?? "facebook",
+          author: c?.author ?? null,
+          text,
+          at: c?.createdAt ?? null,
+          category: c?.category ?? null,
+          status: c?.status ?? null,
+          language: c?.language ?? null,
+          // Facebook comment ids are "<postId>_<commentId>"; the post opens on facebook.com.
+          url: (c?.platform ?? a.payload?.platform) === "facebook" && c?.postId ? `https://www.facebook.com/${c.postId}` : null,
+        };
+      }
+    }
     return out;
   });
 };

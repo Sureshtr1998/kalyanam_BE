@@ -247,6 +247,8 @@ const GREETING = /^((?:dear|hello|hi|namaste|namaskara|ನಮಸ್ಕಾರ|ನ
 export const tidyReply = (text) => {
   let t = String(text ?? "").replace(/\r\n/g, "\n").trim();
   if (!t) return t;
+  // A greeting with no name ("Dear ," when the mail had none, 4 Dec 2026) becomes "Dear Member,".
+  t = t.replace(/^(dear|hi|hello)\s*,/i, "Dear Member,");
   // Sign-off, wherever it ended up, goes to the end on its own lines.
   const signed = t.includes(SIGN_OFF);
   t = t.replace(/\s*(warm regards,?|regards,?|best regards,?|thank you,?)?\s*Team Seetha Rama Kalyana\.?\s*$/i, "").trim();

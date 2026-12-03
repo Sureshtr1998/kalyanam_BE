@@ -435,6 +435,20 @@ describe("comments", () => {
     expect(del.result.steps).toEqual([expect.objectContaining({ type: "comments.hide" })]);
     expect((del.runAt.getTime() - Date.now()) / 3600000).toBeGreaterThan(23.9);
     expect((await OpsAction.findOne({ type: "comments.reply" })).status).toBe("done");
+
+    // Opening the card shows the whole comment: who, what, where (owner, 4 Dec 2026).
+    const token = tokenFor(await createUser({ rest: { isAdmin: true } }));
+    const cal = await api()
+      .get(`/api/manage/ops/calendar?from=${new Date(Date.now() - 86400000).toISOString()}&to=${new Date(Date.now() + 3 * 86400000).toISOString()}`)
+      .set("x-auth-token", token);
+    const card = cal.body.actions.find((a) => a.ref?.id === "fb_1");
+    expect(card.comment).toMatchObject({ platform: "facebook", author: "Angry User", text: "I paid 351 no use, fake app", category: "hate", status: "hidden" });
+  });
+
+  it("greets as 'Dear Member' when the writer left the name out (4 Dec 2026)", async () => {
+    const { tidyReply } = await import("../src/ops/support.js");
+    expect(tidyReply("Dear , Thank you for writing.\n\nTeam Seetha Rama Kalyana").startsWith("Dear Member,")).toBe(true);
+    expect(tidyReply("Dear Ravi, Thank you.").startsWith("Dear Ravi,")).toBe(true);
   });
 });
 
