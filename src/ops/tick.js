@@ -440,6 +440,13 @@ const runTick = async ({ config, t, done, deadline, source }) => {
       .then(() => OpsConfig.updateOne({ _id: "ops" }, { $set: { "migrations.orphanCreatives20261128": new Date() } }))
       .catch((err) => console.error("[ops] orphan creatives", err.message));
   }
+  // Once (owner, 4 Dec 2026): waiting replies are rewritten to follow on from the last 2 days of mails.
+  if (!config.migrations?.mailHistory20261204) {
+    await import("./support.js")
+      .then((s) => s.redraftWithConversation())
+      .then(() => OpsConfig.updateOne({ _id: "ops" }, { $set: { "migrations.mailHistory20261204": new Date() } }))
+      .catch((err) => console.error("[ops] redraft with history", err.message));
+  }
   // Once (owner, 3 Dec 2026): the Learning system forgets the bad week of 23–29 Nov.
   if (!config.migrations?.brainForget20261203) {
     await import("./brain/index.js")

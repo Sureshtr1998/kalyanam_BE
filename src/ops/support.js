@@ -208,6 +208,7 @@ const replySystem = (brief) => `You are the person in charge of support at Seeth
 ${brief}
 ${SITE_FACTS}
 How to reply:
+- Their mail may come with the conversation you had with them in the last 2 days (their earlier mails and your replies). Continue that conversation: read what they said before, don't greet them as if they were new, don't ask again for something they already told you or answered, and use earlier details (e.g. a code, a number or a problem they mentioned) to understand short replies like "yes" or a bare number.
 - Work out exactly what they are asking or what is going wrong, using their mail, the facts above and their account details when given, and answer it fully and directly.
 - Never write that a team will check, that someone will get back to them, or that you are looking into it. Either solve it now, or say exactly what you need from them to solve it.
 - If the mail is unclear, makes no sense, or is too vague to act on, ask them politely to send a screenshot of the page or error, or to describe what they were doing and what happened.
@@ -276,7 +277,7 @@ const draftOnce = async (config, mail, instruction, tier) =>
     system: replySystem(config.brief),
     prompt: `Language and script to reply in: ${mail.language}
 Their mail (subject "${mail.subject}"):
-"""${String(mail.text ?? "").slice(0, 3000)}"""
+"""${String(mail.text ?? "").slice(0, 6000)}"""
 
 What to say: ${instruction}`,
     maxTokens: 600,
@@ -320,7 +321,7 @@ Also say whether this may need the owner ("needsOwner").`,
     prompt: `Language and script to reply in: ${mail.language}
 Their account: ${await accountFacts(mail.from?.email)}
 Their mail (subject "${mail.subject}"):
-"""${mail.text.slice(0, 3000)}"""
+"""${String(mail.text ?? "").slice(0, 6000)}"""
 
 What to say: Solve what they asked. If you can't tell what they mean, ask for a screenshot or the exact details.`,
     schema: ANSWER_SCHEMA,
@@ -648,6 +649,40 @@ const supersede = async (earlier, doc) => {
   }
 };
 
+const DAY_MS = 86400000;
+/** How far back a new mail is read together with the earlier conversation (owner, 4 Dec 2026). */
+export const CONVERSATION_DAYS = 2;
+
+/** Quoted earlier messages in a reply ("On Wed … wrote:") are cut: the history already has them. */
+const ownWords = (t) => String(t || "").split(/\n\s*On .{5,160}wrote:/)[0].replace(/\s+/g, " ").trim();
+
+/**
+ * The last 2 days with one person, oldest first: their mails (answered or not)
+ * and the replies we sent, so a new mail is answered as part of that conversation,
+ * even when it isn't in the same email thread (owner, 4 Dec 2026). Mails in
+ * `exceptIds` (this one, and earlier unanswered ones shown separately) are left out.
+ */
+export const recentConversation = async (email, { exceptIds = [], now = Date.now() } = {}) => {
+  if (!email) return "";
+  const since = new Date(now - CONVERSATION_DAYS * DAY_MS);
+  const [mails, sent] = await Promise.all([
+    OpsMail.find({ "from.email": email, createdAt: { $gte: since }, _id: { $nin: exceptIds } }).select("text createdAt").sort({ createdAt: 1 }).lean(),
+    OpsAction.find({ module: "support", status: "done", "payload.to": email, ranAt: { $gte: since }, "payload.draft": { $type: "string" } })
+      .select("payload.draft ranAt")
+      .lean(),
+  ]);
+  const when = (d) => new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  const items = [
+    ...mails.map((x) => ({ at: x.createdAt, line: `[${when(x.createdAt)}] They wrote: ${ownWords(x.text).slice(0, 700) || "(an empty mail)"}` })),
+    ...sent.map((x) => ({ at: x.ranAt, line: `[${when(x.ranAt)}] We replied: ${ownWords(x.payload.draft).slice(0, 700)}` })),
+  ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+  return items.map((i) => i.line).join("\n");
+};
+
+/** A mail with the earlier conversation under it, for sorting and for writing the reply. */
+const withHistory = (text, history) =>
+  `${text}\n\n--- Your conversation with them in the last ${CONVERSATION_DAYS} days, oldest first (continue it; don't start over) ---\n${history.slice(-3500)}`;
+
 const handleMail = async (config, m, delay) => {
   if (await OpsMail.exists({ uid: m.uid, messageId: m.messageId })) return;
   const doc = await OpsMail.create({ ...m, category: "unknown" });
@@ -691,9 +726,12 @@ const handleMail = async (config, m, delay) => {
   const earlierMails = earlier.length
     ? await OpsMail.find({ _id: { $in: earlier.map((a) => a.ref.id) } }).select("text").lean()
     : [];
-  const thread = earlierMails.length
+  const unanswered = earlierMails.length
     ? `${m.text.slice(0, 3000)}\n\n--- Their earlier mail${earlierMails.length > 1 ? "s" : ""}, not answered yet ---\n${earlierMails.map((e) => String(e.text || "").slice(0, 1500)).join("\n---\n")}`
     : m.text;
+  // The conversation of the last 2 days, so a short "yes" or a bare OTP is understood (owner, 4 Dec 2026).
+  const history = await recentConversation(m.from?.email, { exceptIds: [doc._id, ...earlierMails.map((e) => e._id)] }).catch(() => "");
+  const thread = history ? withHistory(unanswered, history) : unanswered;
   const finish = async () => {
     await supersede(earlier, doc);
     doc.status = "handled";
@@ -1035,9 +1073,47 @@ const handleProfileChange = async (config, doc, mail, t, ref, who, delay) => {
   }
 };
 
+/** Sent when even a fresh draft comes back empty (it asks, never promises). */
+export const GENERIC_FALLBACK =
+  "Thank you for writing to us. So that we can help you properly, please reply with a few words about what you need, along with the mobile number and email address you registered with.\n\nTeam Seetha Rama Kalyana";
+
+/** A reply written now from the mail behind a card (with the 2-day conversation), or "" when it can't be. */
+export const redraftFromMail = async (mailId) => {
+  const m = mailId ? await OpsMail.findById(mailId).lean() : null;
+  if (!m) return "";
+  const history = await recentConversation(m.from?.email, { exceptIds: [m._id] }).catch(() => "");
+  const text = history ? withHistory(m.text || "", history) : m.text || "";
+  const { reply } = await draftAnswer(await getConfig(), { ...m, text, language: m.language || "English" }, "write").catch(() => ({ reply: "" }));
+  return reply?.trim() ? tidyReply(reply) : "";
+};
+
+/**
+ * Once (owner, 4 Dec 2026): replies already waiting to go out are rewritten with
+ * the last 2 days of conversation, when there is any. Drafts the owner edited
+ * (decidedBy set) are left alone. Returns how many were rewritten.
+ */
+export const redraftWithConversation = async (now = Date.now()) => {
+  const cards = await OpsAction.find({ module: "support", type: "support.reply", status: "scheduled", "ref.kind": "mail", decidedBy: { $in: [null, "agent"] } });
+  let n = 0;
+  for (const a of cards) {
+    const m = await OpsMail.findById(a.ref.id).select("from").lean();
+    if (!m || !(await recentConversation(m.from?.email, { exceptIds: [m._id], now }))) continue;
+    const draft = await redraftFromMail(a.ref.id);
+    if (!draft) continue;
+    await OpsAction.updateOne({ _id: a._id }, { $set: { "payload.draft": draft, reason: `${a.reason ?? ""} Rewritten to follow on from their earlier mails.`.trim() } });
+    n += 1;
+  }
+  return n;
+};
+
 const sendDraft = async (action) => {
   const p = action.payload;
-  if (!p.draft?.trim()) throw new Error("The reply is empty");
+  // A card that reached its time with no draft (3 Dec 2026: two replies failed this way) is written
+  // now from their mail, or gets the plain fallback: it never fails for that reason.
+  if (!p.draft?.trim()) {
+    p.draft = (action.ref?.kind === "mail" ? await redraftFromMail(action.ref.id) : "") || GENERIC_FALLBACK;
+    await OpsAction.updateOne({ _id: action._id }, { $set: { "payload.draft": p.draft } }).catch(() => {});
+  }
   // Every reply leaves as a proper email, even a draft edited by hand into one block (owner, 29 Nov 2026).
   const r = await sendMail({ to: p.to, subject: p.subject, text: tidyReply(p.draft), inReplyTo: p.inReplyTo });
   if (action.ref?.id) await OpsMail.updateOne({ _id: action.ref.id }, { status: "replied" });

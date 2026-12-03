@@ -207,6 +207,44 @@ describe("support mail", () => {
     expect(WHICH_ACCOUNT_FALLBACK).toMatch(/Team Seetha Rama Kalyana$/);
   });
 
+  it("reads the last 2 days of mails and replies before answering a new mail (4 Dec 2026)", async () => {
+    await goLive();
+    const { ask } = await import("../src/ops/claude.js");
+    triage.mockReturnValue({ category: "question", language: "English", summary: "Says who he is", mobile: "", email: "", confidence: 0.9 });
+    inbox.push(mail(61, "dheeraj.test@example.test", "Am Dheeraj from Mumbai"));
+    await runSupportCycle();
+    const first = await OpsAction.findOne({ type: "support.reply", "payload.to": "dheeraj.test@example.test" });
+    await execute(first._id);
+    ask.mockClear();
+    inbox.push(mail(62, "dheeraj.test@example.test", "416741\n\nOn Wed, Dec 2, 2026, 2:31 AM Seetha Rama Kalyana Support wrote:\n> old quoted text"));
+    await runSupportCycle();
+    const triagePrompt = ask.mock.calls.find(([p]) => p.task === "support.triage")[0].prompt;
+    expect(triagePrompt).toMatch(/416741/);
+    expect(triagePrompt).toMatch(/conversation with them in the last 2 days/);
+    expect(triagePrompt).toMatch(/They wrote: Am Dheeraj from Mumbai/);
+    expect(triagePrompt).toMatch(/We replied: /);
+    // The reply writer sees the same conversation.
+    const replyPrompt = ask.mock.calls.find(([p]) => p.task === "support.reply")[0];
+    expect(replyPrompt.prompt).toMatch(/They wrote: Am Dheeraj from Mumbai/);
+    expect(replyPrompt.system).toMatch(/Continue that conversation/);
+  });
+
+  it("never fails a reply whose draft is empty when it's due: writes one or falls back (3 Dec 2026)", async () => {
+    await goLive();
+    const { GENERIC_FALLBACK } = await import("../src/ops/support.js");
+    const m = await OpsMail.create({ uid: 63, messageId: "<m63@test>", from: { email: "rudresh.test@example.test", name: "Rudresh" }, subject: "help", text: "otp not coming", language: "English" });
+    const card = await OpsAction.create({
+      module: "support", type: "support.reply", status: "scheduled", title: "Reply to Rudresh: which account?",
+      payload: { to: "rudresh.test@example.test", subject: "help", inReplyTo: "<m63@test>", draft: "" }, ref: { kind: "mail", id: String(m._id) }, runAt: new Date(),
+    });
+    sent.length = 0;
+    await execute(card._id);
+    expect((await OpsAction.findById(card._id)).status).toBe("done");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text.trim().length).toBeGreaterThan(20);
+    expect(GENERIC_FALLBACK).toMatch(/mobile number and email address you registered with/);
+  });
+
   it("only logs a verification in shadow mode", async () => {
     const user = await createUser();
     triage.mockReturnValue({ category: "verification", language: "Kannada (Kannada script)", summary: "No OTP", mobile: user.basic.mobile, email: "", confidence: 0.9 });
