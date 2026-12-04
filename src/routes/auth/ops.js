@@ -524,10 +524,20 @@ router.get(
   wrap(async (req, res) => {
     const from = req.query.from ? new Date(String(req.query.from)) : new Date(Date.now() - 7 * 86400000);
     const to = req.query.to ? new Date(String(req.query.to)) : new Date(Date.now() + 35 * 86400000);
-    const [actions, posts] = await Promise.all([
-      OpsAction.find({ runAt: { $gte: from, $lte: to }, status: { $nin: ["info"] } }).sort({ runAt: 1 }).lean(),
+    const [found, posts] = await Promise.all([
+      OpsAction.find({
+        status: { $nin: ["info"] },
+        $or: [{ runAt: { $gte: from, $lte: to } }, { status: "done", ranAt: { $gte: from, $lte: to } }],
+      }).lean(),
       OpsPost.find({ publishAt: { $gte: from, $lte: to } }).sort({ publishAt: 1 }).lean(),
     ]);
+    // A finished action sits on the day it actually ran, not its planned day: a
+    // note closed early (e.g. a 7 Dec "raise Tamil" check done on 2 Dec) must not
+    // look like work still coming (4 Dec 2026).
+    const actions = found
+      .map((a) => (a.status === "done" && a.ranAt ? { ...a, plannedAt: a.runAt, runAt: a.ranAt } : a))
+      .filter((a) => a.runAt >= from && a.runAt <= to)
+      .sort((a, b) => new Date(a.runAt).getTime() - new Date(b.runAt).getTime());
     // Fixed weekly rhythm, so the calendar shows what's coming even before actions exist.
     const recurring = [];
     for (let t = new Date(from); t <= to; t = new Date(t.getTime() + 86400000)) {
