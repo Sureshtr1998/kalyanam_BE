@@ -98,6 +98,8 @@ export const ask = async ({ task, tier = "sort", system, prompt, schema, maxToke
   }).catch(() => {});
 
   if (res.stop_reason === "refusal") throw new Error("Claude declined this request");
+  // A cut-off answer (a mail that stops mid-sentence, 8 Dec 2026) is never used: callers retry or fail.
+  if (res.stop_reason === "max_tokens") throw new Error(`Claude's answer was cut off at ${maxTokens} tokens`);
   const text = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
   if (!schema) return text.trim();
   try {

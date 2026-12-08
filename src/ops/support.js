@@ -282,7 +282,8 @@ Their mail (subject "${mail.subject}"):
 """${String(mail.text ?? "").slice(0, 6000)}"""
 
 What to say: ${instruction}`,
-    maxTokens: 600,
+    // Kannada/Telugu/Tamil/Hindi take several tokens a word: 600 cut refund replies off mid-sentence (8 Dec 2026).
+    maxTokens: 2500,
   }));
 
 /**
@@ -291,7 +292,8 @@ What to say: ${instruction}`,
  * is used if it is still empty.
  */
 const draftReply = async (config, mail, instruction, tier = "sort", fallback = "") => {
-  const first = await draftOnce(config, mail, instruction, tier);
+  // A cut-off or empty first draft is tried again on the stronger model.
+  const first = await draftOnce(config, mail, instruction, tier).catch(() => "");
   if (first.trim()) return first;
   const second = await draftOnce(config, mail, instruction, tier === "sort" ? "write" : tier).catch(() => "");
   return second.trim() ? second : tidyReply(fallback);
@@ -327,7 +329,7 @@ Their mail (subject "${mail.subject}"):
 
 What to say: Solve what they asked. If you can't tell what they mean, ask for a screenshot or the exact details.`,
     schema: ANSWER_SCHEMA,
-    maxTokens: 700,
+    maxTokens: 2500,
   });
   if (typeof out === "string") return { reply: tidyReply(out), answered: true };
   return { reply: tidyReply(String(out?.reply ?? "")), answered: out?.needsOwner !== true };
@@ -410,7 +412,7 @@ Output only the email body, no subject line.`,
 
 ` : ""}The team's notes for the reply:
 """${notes.slice(0, 3000)}"""`,
-    maxTokens: 900,
+    maxTokens: 2500,
   });
   const body = String(out || "").trim();
   if (!body) throw new Error("Couldn't format the mail; try again");
