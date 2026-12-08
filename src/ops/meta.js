@@ -460,18 +460,46 @@ export const scheduleFacebookPhoto = async ({ imageUrl, caption, publishAt }) =>
     scheduled_publish_time: String(Math.floor(new Date(publishAt).getTime() / 1000)),
   }, await pageToken());
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const NOT_READY = 2207027; // "The media is not ready to be published"
+
+/**
+ * Publishes an Instagram media container once Instagram has finished
+ * processing it. Publishing straight after creating it failed with "Media ID
+ * is not available" [subcode 2207027] (8 Dec 2026), so this waits for
+ * status_code FINISHED (up to ~40 s) and retries the publish if Meta still
+ * says not ready.
+ */
+export const publishContainer = async (containerId, token, { waitMs = 40_000, stepMs = 3000 } = {}) => {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const { status_code: status, status: detail } = await graphGet(containerId, { fields: "status_code,status" }, token).catch(() => ({}));
+    if (status === "ERROR" || status === "EXPIRED") throw new Error(`Instagram could not process the image (${detail || status})`);
+    if (status === "FINISHED" || Date.now() >= until) break;
+    await sleep(stepMs);
+  }
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await graphPost(`${IG()}/media_publish`, { creation_id: containerId }, token);
+    } catch (err) {
+      if (err.meta?.error_subcode !== NOT_READY || attempt >= 3) throw err;
+      await sleep(stepMs * (attempt + 1));
+    }
+  }
+};
+
 /** Publishes an Instagram photo now (Instagram's API has no scheduling, so the tick calls this when due). */
 export const publishInstagramPhoto = async ({ imageUrl, caption }) => {
   const token = await pageToken();
   const container = await graphPost(`${IG()}/media`, { image_url: imageUrl, caption }, token);
-  return graphPost(`${IG()}/media_publish`, { creation_id: container.id }, token);
+  return publishContainer(container.id, token);
 };
 
 /** Publishes an Instagram story now (the API can't schedule stories). */
 export const publishInstagramStory = async ({ imageUrl }) => {
   const token = await pageToken();
   const container = await graphPost(`${IG()}/media`, { image_url: imageUrl, media_type: "STORIES" }, token);
-  return graphPost(`${IG()}/media_publish`, { creation_id: container.id }, token);
+  return publishContainer(container.id, token);
 };
 
 /** Publishes a Facebook Page photo story now: upload the photo unpublished, then post it as a story. */
